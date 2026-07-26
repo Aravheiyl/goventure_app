@@ -38,6 +38,13 @@
             "backgroundColor": "#000000"
           }
         }
+      ],
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "GoVenture uses your photo library to update your profile picture."
+        }
       ]
     ],
     "experiments": {

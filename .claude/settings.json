@@ -1,4 +1,18 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(cd \"c:\\\\Users\\\\ARAVHEIYL FELICISIMO\\\\OneDrive\\\\Desktop\\\\MobileApp_Felicisimo\\\\REACT_NATIVE_API_PHP\" && ls -la 2>&1 | head -50)",
+      "Read(//c/Users/ARAVHEIYL FELICISIMO/OneDrive/Desktop/MobileApp_Felicisimo/REACT_NATIVE_API_PHP/**)",
+      "Bash(find /c/xampp/htdocs/goventure/public/pages/backend/admin -maxdepth 1 -iname \"*.php\" | sort)",
+      "Read(//c/xampp/htdocs/goventure/public/pages/backend/admin/**)",
+      "Bash(wc -l /c/xampp/htdocs/goventure/public/pages/backend/admin/be_tours.php /c/xampp/htdocs/goventure/public/pages/backend/admin/be_payments.php /c/xampp/htdocs/goventure/public/pages/backend/admin/be_accounts.php)",
+      "Bash(grep -n \"modal\\\\|Modal\\\\|<form\\\\|name=\\\\\"\" /c/xampp/htdocs/goventure/public/pages/frontend/admin/fe_tours.php | head -100)",
+      "Read(//c/xampp/htdocs/goventure/public/pages/frontend/admin/**)",
+      "Bash(npx eslint *)",
+      "Bash(npx expo-doctor *)",
+      "Read(//c/xampp/htdocs/goventure/public/pages/backend/client/**)"
+    ]
+  },
   "enabledPlugins": {
     "expo@claude-plugins-official": true
   }
