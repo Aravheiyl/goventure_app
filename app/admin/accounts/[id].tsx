@@ -1,11 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, useLocalSearchParams } from 'expo-router';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ACCOUNTS, AccountType } from '@/components/admin/sample-data';
 import { Brand, BrandFonts } from '@/constants/brand';
+import { AccountDetail, AccountType } from '@/services/api';
+import { getAccount } from '@/services/accounts';
 
 const ROLE_STYLES: Record<AccountType, { bg: string; fg: string }> = {
   admin: { bg: '#d1e7dd', fg: '#0a5c36' },
@@ -13,9 +16,39 @@ const ROLE_STYLES: Record<AccountType, { bg: string; fg: string }> = {
   client: { bg: Brand.tealLight, fg: Brand.teal2 },
 };
 
+function formatCreatedAt(iso: string): string {
+  if (!iso) return '—';
+  return new Date(iso.replace(' ', 'T')).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+}
+
 export default function AccountDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const account = ACCOUNTS.find((a) => a.id === Number(id));
+  const { id, type } = useLocalSearchParams<{ id: string; type?: string }>();
+  const accountType: AccountType = type === 'admin' || type === 'staff' ? type : 'client';
+  const insets = useSafeAreaInsets();
+
+  const [account, setAccount] = useState<AccountDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(() => {
+    getAccount(Number(id), accountType)
+      .then(setAccount)
+      .catch(() => setAccount(null))
+      .finally(() => setLoading(false));
+  }, [id, accountType]);
+
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.notFound}>
+        <ActivityIndicator color={Brand.teal} />
+      </SafeAreaView>
+    );
+  }
 
   if (!account) {
     return (
@@ -29,34 +62,59 @@ export default function AccountDetailScreen() {
 
   return (
     <View style={styles.root}>
-      <LinearGradient colors={[Brand.navy, '#1a5c8a']} style={styles.banner}>
-        <SafeAreaView edges={['top']}>
-          <Pressable style={styles.backButton} onPress={() => router.back()}>
-            <Ionicons name="arrow-back" size={20} color={Brand.white} />
-          </Pressable>
-        </SafeAreaView>
+      <LinearGradient colors={[Brand.navy, '#1a5c8a']} style={[styles.banner, { height: insets.top + 90, paddingTop: insets.top }]}>
+        <Pressable style={styles.backButton} onPress={() => router.back()}>
+          <Ionicons name="arrow-back" size={20} color={Brand.white} />
+        </Pressable>
       </LinearGradient>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.profileRow}>
-          <LinearGradient colors={[Brand.teal, Brand.navy]} style={styles.bigAvatar}>
-            <Text style={styles.bigAvatarText}>{account.initials}</Text>
-          </LinearGradient>
+          {account.pictureUrl ? (
+            <Image source={{ uri: account.pictureUrl }} style={styles.bigAvatarImg} contentFit="cover" />
+          ) : (
+            <LinearGradient colors={[Brand.teal, Brand.navy]} style={styles.bigAvatar}>
+              <Text style={styles.bigAvatarText}>{account.initials}</Text>
+            </LinearGradient>
+          )}
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.fullName}>{account.name}</Text>
             <Text style={styles.email}>{account.email}</Text>
-            <View style={[styles.roleBadge, { backgroundColor: roleStyle.bg }]}>
-              <Text style={[styles.roleBadgeText, { color: roleStyle.fg }]}>{account.roleLabel}</Text>
+            <View style={styles.badgeRow}>
+              <View style={[styles.roleBadge, { backgroundColor: roleStyle.bg }]}>
+                <Text style={[styles.roleBadgeText, { color: roleStyle.fg }]}>{account.roleLabel}</Text>
+              </View>
+              <View style={[styles.statusBadge, { backgroundColor: account.isActive ? '#d1e7dd' : '#f8d7da' }]}>
+                <Text style={[styles.statusBadgeText, { color: account.isActive ? '#0a5c36' : '#842029' }]}>
+                  {account.isActive ? 'Active' : 'Inactive'}
+                </Text>
+              </View>
             </View>
           </View>
         </View>
 
         <Text style={styles.sectionTitle}>Account Information</Text>
         <View style={styles.infoCard}>
-          <InfoRow label="Address" value={account.address} />
-          <InfoRow label="Cellphone Number" value={account.contactNumber} />
-          <InfoRow label="Account Created" value={account.createdAt} />
+          <InfoRow label="Address" value={account.address || '—'} />
+          <InfoRow label="Cellphone Number" value={account.contactNumber || '—'} />
+          <InfoRow label="Account Created" value={formatCreatedAt(account.createdAt)} />
           <InfoRow label="Password" value="••••••••••" last />
+        </View>
+
+        <Text style={styles.sectionTitle}>Recent Activity</Text>
+        <View style={styles.infoCard}>
+          {account.recentActivity.length === 0 ? (
+            <Text style={styles.emptyActivityText}>No recent activity yet.</Text>
+          ) : (
+            account.recentActivity.map((a, i) => (
+              <View key={i} style={[styles.activityRow, i === account.recentActivity.length - 1 && styles.infoRowLast]}>
+                <Text style={styles.activityMessage} numberOfLines={2}>
+                  {a.message}
+                </Text>
+                <Text style={styles.activityTime}>{a.timeAgo}</Text>
+              </View>
+            ))
+          )}
         </View>
 
         <Pressable
@@ -94,7 +152,6 @@ const styles = StyleSheet.create({
     color: Brand.muted,
   },
   banner: {
-    height: 90,
     overflow: 'hidden',
   },
   backButton: {
@@ -136,6 +193,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  bigAvatarImg: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+  },
   bigAvatarText: {
     fontFamily: BrandFonts.heading,
     fontSize: 20,
@@ -153,6 +215,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
     marginBottom: 6,
   },
+  badgeRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
   roleBadge: {
     alignSelf: 'flex-start',
     paddingHorizontal: 10,
@@ -160,6 +226,16 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   roleBadgeText: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 10.5,
+  },
+  statusBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+  },
+  statusBadgeText: {
     fontFamily: BrandFonts.bodyBold,
     fontSize: 10.5,
   },
@@ -203,6 +279,33 @@ const styles = StyleSheet.create({
     color: Brand.navy,
     textAlign: 'right',
     flexShrink: 1,
+  },
+  emptyActivityText: {
+    paddingVertical: 14,
+    fontFamily: BrandFonts.body,
+    fontSize: 12,
+    color: Brand.muted,
+    textAlign: 'center',
+  },
+  activityRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f2f5',
+  },
+  activityMessage: {
+    flex: 1,
+    fontFamily: BrandFonts.bodyMedium,
+    fontSize: 12,
+    color: Brand.navy,
+  },
+  activityTime: {
+    fontFamily: BrandFonts.body,
+    fontSize: 10.5,
+    color: Brand.muted,
   },
   editButton: {
     flexDirection: 'row',

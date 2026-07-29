@@ -3,14 +3,12 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PAY_MODE_OPTIONS } from '@/components/client/sample-data';
-import { DepartureDateCalendar } from '@/components/shared/departure-date-calendar';
+import { BookingWizardModal } from '@/components/client/booking-wizard';
 import { Brand, BrandFonts } from '@/constants/brand';
 import { TourDetail } from '@/services/api';
-import { createBooking } from '@/services/bookings';
 import { getTourDetail } from '@/services/tours';
 import { timeAgo } from '@/utils/format';
 
@@ -32,12 +30,6 @@ export default function ClientTourDetailScreen() {
   const [openDay, setOpenDay] = useState(0);
 
   const [bookModalVisible, setBookModalVisible] = useState(false);
-  const [selectedDeparture, setSelectedDeparture] = useState<string | null>(null);
-  const [adults, setAdults] = useState(1);
-  const [children, setChildren] = useState(0);
-  const [payMode, setPayMode] = useState<(typeof PAY_MODE_OPTIONS)[number]>(PAY_MODE_OPTIONS[0]);
-  const [payReference, setPayReference] = useState('');
-  const [submitting, setSubmitting] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -65,50 +57,6 @@ export default function ClientTourDetailScreen() {
   }
 
   const { tour, itinerary, inclusions, exclusions, reviews, departureDates } = detail;
-
-  const selectedEntry = departureDates.find((d) => d.departureDate === selectedDeparture) ?? null;
-  const effectiveAdultPrice = selectedEntry?.priceOverride ?? tour.adultPaxCost;
-
-  const openBookModal = () => {
-    setSelectedDeparture(departureDates[0]?.departureDate ?? null);
-    setAdults(1);
-    setChildren(0);
-    setPayMode(PAY_MODE_OPTIONS[0]);
-    setPayReference('');
-    setBookModalVisible(true);
-  };
-
-  const submitBooking = async () => {
-    if (!selectedEntry) {
-      Alert.alert('Pick a departure date', 'Please select a date from the calendar.');
-      return;
-    }
-    if (!payReference.trim()) {
-      Alert.alert('Payment reference required', 'Please enter your payment reference number.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await createBooking({
-        tourId: tour.id,
-        tourDepartureDateId: selectedEntry.id,
-        adults,
-        children,
-        payMode,
-        payReference: payReference.trim(),
-      });
-      setBookModalVisible(false);
-      Alert.alert(
-        'Booking submitted!',
-        `Your trip to ${tour.destination} has been requested. We'll confirm once your payment is verified.`,
-        [{ text: 'View My Bookings', onPress: () => router.replace('/(tabs)/bookings' as never) }],
-      );
-    } catch (e) {
-      Alert.alert('Could not submit booking', e instanceof Error ? e.message : 'Please try again.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   return (
     <View style={styles.root}>
@@ -210,7 +158,55 @@ export default function ClientTourDetailScreen() {
                         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color={Brand.muted} />
                       </View>
                       {!!item.meta && <Text style={styles.timelineMeta}>{item.meta}</Text>}
-                      {open && <Text style={styles.timelineBody}>{item.body}</Text>}
+                      {open && (
+                        <>
+                          {!!item.photoUrl && (
+                            <Image source={{ uri: item.photoUrl }} style={styles.dayPhoto} contentFit="cover" />
+                          )}
+                          {!!item.body && <Text style={styles.timelineBody}>{item.body}</Text>}
+                          {item.activities.length > 0 && (
+                            <View style={styles.dayListBlock}>
+                              {item.activities.map((a) => {
+                                const linkedStop = item.stops.find((s) => s.id === a.stopId);
+                                return (
+                                  <View key={a.id} style={styles.dayListRow}>
+                                    <Ionicons name="checkmark-circle-outline" size={13} color={Brand.teal2} />
+                                    <Text style={styles.dayListText}>
+                                      {a.text}
+                                      {linkedStop ? ` — ${linkedStop.name}` : ''}
+                                    </Text>
+                                  </View>
+                                );
+                              })}
+                            </View>
+                          )}
+                          {item.stops.length > 0 && (
+                            <View style={styles.dayListBlock}>
+                              {item.stops.map((s) => (
+                                <View key={s.id} style={styles.dayListRow}>
+                                  <Ionicons name="location-outline" size={13} color={Brand.coral2} />
+                                  <Text style={styles.dayListText}>{s.name}</Text>
+                                </View>
+                              ))}
+                            </View>
+                          )}
+                          {(item.meals.length > 0 || !!item.hotel) && (
+                            <View style={styles.dayMetaTagRow}>
+                              {item.meals.map((meal) => (
+                                <View key={meal} style={styles.dayMetaTag}>
+                                  <Text style={styles.dayMetaTagText}>{meal}</Text>
+                                </View>
+                              ))}
+                              {!!item.hotel && (
+                                <View style={styles.dayMetaTag}>
+                                  <Ionicons name="bed-outline" size={10} color={Brand.teal2} />
+                                  <Text style={styles.dayMetaTagText}>{item.hotel}</Text>
+                                </View>
+                              )}
+                            </View>
+                          )}
+                        </>
+                      )}
                     </Pressable>
                   </View>
                 );
@@ -293,94 +289,25 @@ export default function ClientTourDetailScreen() {
                 From ₱{tour.adultPaxCost.toLocaleString()} / person · taxes included
               </Text>
             </View>
-            <Pressable style={styles.ctaButton} onPress={openBookModal}>
+            <Pressable style={styles.ctaButton} onPress={() => setBookModalVisible(true)}>
               <Text style={styles.ctaButtonText}>Book Now</Text>
             </Pressable>
           </LinearGradient>
         </View>
       </ScrollView>
 
-      <Modal visible={bookModalVisible} transparent animationType="fade" onRequestClose={() => setBookModalVisible(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setBookModalVisible(false)}>
-          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Book {tour.destination}</Text>
-                <Pressable onPress={() => setBookModalVisible(false)} hitSlop={6}>
-                  <Ionicons name="close" size={18} color={Brand.muted} />
-                </Pressable>
-              </View>
-
-              <Text style={styles.fieldLabel}>Departure Date</Text>
-              {departureDates.length === 0 ? (
-                <Text style={styles.noDatesText}>
-                  No departure dates have been scheduled for this tour yet. Please check back soon.
-                </Text>
-              ) : (
-                <DepartureDateCalendar
-                  mode="select"
-                  basePrice={tour.adultPaxCost}
-                  dates={departureDates.map((d) => ({ departureDate: d.departureDate, priceOverride: d.priceOverride }))}
-                  selectedDate={selectedDeparture}
-                  onSelect={setSelectedDeparture}
-                />
-              )}
-
-              <View style={styles.fieldRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLabel}>Adults</Text>
-                  <Stepper value={adults} onChange={(v) => setAdults(Math.max(1, v))} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLabel}>Children</Text>
-                  <Stepper value={children} onChange={(v) => setChildren(Math.max(0, v))} />
-                </View>
-              </View>
-
-              <Text style={styles.fieldLabel}>Payment Method</Text>
-              <View style={styles.typeRow}>
-                {PAY_MODE_OPTIONS.map((opt) => (
-                  <Pressable
-                    key={opt}
-                    style={[styles.typeOpt, payMode === opt && styles.typeOptSel]}
-                    onPress={() => setPayMode(opt)}>
-                    <Text style={[styles.typeOptText, payMode === opt && styles.typeOptTextSel]}>{opt}</Text>
-                  </Pressable>
-                ))}
-              </View>
-
-              <Text style={styles.fieldLabel}>Payment Reference Number</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="e.g. GC-2026-88213"
-                placeholderTextColor={Brand.muted}
-                value={payReference}
-                onChangeText={setPayReference}
-              />
-
-              <View style={styles.totalRow}>
-                <Text style={styles.totalLabel}>Estimated Total</Text>
-                <Text style={styles.totalValue}>
-                  ₱{(effectiveAdultPrice * adults + tour.childPaxCost * children).toLocaleString()}
-                </Text>
-              </View>
-
-              <View style={styles.modalFooter}>
-                <Pressable style={styles.btnCancel} onPress={() => setBookModalVisible(false)} disabled={submitting}>
-                  <Text style={styles.btnCancelText}>Cancel</Text>
-                </Pressable>
-                <Pressable style={styles.btnSubmit} onPress={submitBooking} disabled={submitting}>
-                  {submitting ? (
-                    <ActivityIndicator color={Brand.white} size="small" />
-                  ) : (
-                    <Text style={styles.btnSubmitText}>Confirm Booking</Text>
-                  )}
-                </Pressable>
-              </View>
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <BookingWizardModal
+        visible={bookModalVisible}
+        tour={tour}
+        departureDates={departureDates}
+        discounts={detail.discounts}
+        additionalFees={detail.additionalFees}
+        onClose={() => setBookModalVisible(false)}
+        onBooked={() => {
+          setBookModalVisible(false);
+          router.replace('/(tabs)/bookings' as never);
+        }}
+      />
     </View>
   );
 }
@@ -405,20 +332,6 @@ function Panel({
         <Text style={styles.panelTitle}>{title}</Text>
       </View>
       <View style={styles.panelBody}>{children}</View>
-    </View>
-  );
-}
-
-function Stepper({ value, onChange }: { value: number; onChange: (v: number) => void }) {
-  return (
-    <View style={styles.stepper}>
-      <Pressable style={styles.stepperBtn} onPress={() => onChange(value - 1)} hitSlop={6}>
-        <Ionicons name="remove" size={14} color={Brand.navy} />
-      </Pressable>
-      <Text style={styles.stepperValue}>{value}</Text>
-      <Pressable style={styles.stepperBtn} onPress={() => onChange(value + 1)} hitSlop={6}>
-        <Ionicons name="add" size={14} color={Brand.navy} />
-      </Pressable>
     </View>
   );
 }
@@ -743,6 +656,48 @@ const styles = StyleSheet.create({
     color: Brand.muted,
     marginTop: 3,
   },
+  dayPhoto: {
+    width: '100%',
+    height: 110,
+    borderRadius: 8,
+    marginTop: 6,
+  },
+  dayListBlock: {
+    marginTop: 6,
+    gap: 4,
+  },
+  dayListRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  dayListText: {
+    flex: 1,
+    fontFamily: BrandFonts.body,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: Brand.navy,
+  },
+  dayMetaTagRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  dayMetaTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: Brand.tealLight,
+    borderRadius: 20,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  dayMetaTagText: {
+    fontFamily: BrandFonts.bodyMedium,
+    fontSize: 9.5,
+    color: Brand.teal2,
+  },
   listRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -885,159 +840,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   ctaButtonText: {
-    fontFamily: BrandFonts.bodyBold,
-    fontSize: 12.5,
-    color: Brand.white,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(13,59,102,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    maxHeight: '86%',
-    backgroundColor: Brand.white,
-    borderRadius: 18,
-    padding: 18,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  modalTitle: {
-    fontFamily: BrandFonts.heading,
-    fontSize: 16,
-    color: Brand.navy,
-    flexShrink: 1,
-  },
-  fieldLabel: {
-    fontFamily: BrandFonts.bodyBold,
-    fontSize: 10.5,
-    color: Brand.navy,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-    marginTop: 10,
-    marginBottom: 6,
-  },
-  noDatesText: {
-    fontFamily: BrandFonts.body,
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: Brand.muted,
-  },
-  fieldRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  stepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1.5,
-    borderColor: Brand.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  stepperBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: Brand.tealLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperValue: {
-    fontFamily: BrandFonts.bodyBold,
-    fontSize: 13,
-    color: Brand.navy,
-  },
-  typeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  typeOpt: {
-    flex: 1,
-    borderWidth: 1.5,
-    borderColor: Brand.border,
-    borderRadius: 8,
-    paddingVertical: 9,
-    alignItems: 'center',
-  },
-  typeOptSel: {
-    borderColor: Brand.teal,
-    backgroundColor: Brand.tealLight,
-  },
-  typeOptText: {
-    fontFamily: BrandFonts.bodySemiBold,
-    fontSize: 11.5,
-    color: Brand.muted,
-  },
-  typeOptTextSel: {
-    color: Brand.teal2,
-  },
-  modalInput: {
-    borderWidth: 1.5,
-    borderColor: Brand.border,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontFamily: BrandFonts.body,
-    fontSize: 13,
-    color: Brand.navy,
-  },
-  totalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#f0f2f5',
-  },
-  totalLabel: {
-    fontFamily: BrandFonts.bodySemiBold,
-    fontSize: 12.5,
-    color: Brand.muted,
-  },
-  totalValue: {
-    fontFamily: BrandFonts.heading,
-    fontSize: 18,
-    color: Brand.navy,
-  },
-  modalFooter: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 16,
-  },
-  btnCancel: {
-    flex: 1,
-    backgroundColor: '#f4f6f8',
-    borderWidth: 1.5,
-    borderColor: Brand.border,
-    borderRadius: 9,
-    paddingVertical: 11,
-    alignItems: 'center',
-  },
-  btnCancelText: {
-    fontFamily: BrandFonts.bodySemiBold,
-    fontSize: 12.5,
-    color: Brand.muted,
-  },
-  btnSubmit: {
-    flex: 2,
-    backgroundColor: Brand.coral,
-    borderRadius: 9,
-    paddingVertical: 11,
-    alignItems: 'center',
-  },
-  btnSubmitText: {
     fontFamily: BrandFonts.bodyBold,
     fontSize: 12.5,
     color: Brand.white,

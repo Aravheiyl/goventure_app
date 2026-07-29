@@ -6,7 +6,6 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 
 import { gradientFor } from '@/components/admin/gradients';
 import { ClientShell } from '@/components/client/client-shell';
-import { CLIENT_NAME } from '@/components/client/sample-data';
 import { Brand, BrandFonts } from '@/constants/brand';
 import { useAuth } from '@/contexts/auth-context';
 import { ApiTour, ClientDashboardResponse } from '@/services/api';
@@ -59,7 +58,7 @@ function useLiveCountdown(targetISO: string | null | undefined) {
 export default function ClientHomeScreen() {
   const { user } = useAuth();
   const greeting = getGreeting();
-  const firstName = (user?.name ?? CLIENT_NAME).split(' ')[0];
+  const firstName = (user?.name ?? 'Traveler').split(' ')[0];
 
   const [dashboard, setDashboard] = useState<ClientDashboardResponse | null>(null);
   // "My Favorites": tours the client has hearted (here or from the Tours tab).
@@ -108,11 +107,11 @@ export default function ClientHomeScreen() {
     }
   };
 
-  const countdown = useLiveCountdown(dashboard?.upcomingTrip.hasTrip ? dashboard.upcomingTrip.countdownTo : null);
+  const countdown = useLiveCountdown(dashboard?.upcomingTrip?.hasTrip ? dashboard.upcomingTrip.countdownTo : null);
 
   return (
     <ClientShell activeNav="home" title={`${greeting},\n${firstName} 👋`} subtitle={getDailySubtitle()}>
-      {dashboard === null ? (
+      {!dashboard?.upcomingTrip ? (
         <ActivityIndicator color={Brand.teal} style={{ marginTop: 32 }} />
       ) : (
         <>

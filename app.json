@@ -45,7 +45,8 @@
         {
           "photosPermission": "GoVenture uses your photo library to update your profile picture."
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true,

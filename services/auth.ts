@@ -1,6 +1,17 @@
 import * as SecureStore from 'expo-secure-store';
 
-import { apiFetchMe, apiLogin, apiRegister, apiUpdateProfile, apiUploadAvatar, AuthUser, ProfileUpdate } from '@/services/api';
+import {
+  apiFetchMe,
+  apiForgotPasswordReset,
+  apiForgotPasswordSendOtp,
+  apiForgotPasswordVerifyOtp,
+  apiLogin,
+  apiRegister,
+  apiUpdateProfile,
+  apiUploadAvatar,
+  AuthUser,
+  ProfileUpdate,
+} from '@/services/api';
 
 const TOKEN_KEY = 'goventure_auth_token';
 
@@ -33,6 +44,22 @@ export async function signUp(name: string, email: string, password: string): Pro
 export async function signOut(): Promise<void> {
   sessionOnlyToken = null;
   await SecureStore.deleteItemAsync(TOKEN_KEY);
+}
+
+/** Forgot-password step 1: request a 6-digit code by email. */
+export async function requestPasswordResetOtp(email: string): Promise<void> {
+  await apiForgotPasswordSendOtp(email);
+}
+
+/** Forgot-password step 2: verify the code, returns a token step 3 needs. */
+export async function verifyPasswordResetOtp(email: string, otp: string): Promise<string> {
+  const { resetToken } = await apiForgotPasswordVerifyOtp(email, otp);
+  return resetToken;
+}
+
+/** Forgot-password step 3: set the new password. */
+export async function resetPasswordWithToken(email: string, resetToken: string, newPassword: string): Promise<void> {
+  await apiForgotPasswordReset(email, resetToken, newPassword);
 }
 
 async function getActiveToken(): Promise<string | null> {

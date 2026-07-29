@@ -1,4 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -7,30 +9,61 @@ import { AdminShell } from '@/components/admin/admin-shell';
 import { Brand, BrandFonts } from '@/constants/brand';
 import { useAuth } from '@/contexts/auth-context';
 import { formatDate, initialsFor } from '@/utils/format';
+import { ensureMediaLibraryPermission } from '@/utils/media-permissions';
 
 export default function AdminProfileScreen() {
-  const { user, updateProfile } = useAuth();
+  const { user, updateProfile, uploadAvatar } = useAuth();
   const [editVisible, setEditVisible] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const [name, setName] = useState(user?.name ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
   const [contactNumber, setContactNumber] = useState(user?.contactNumber ?? '');
   const [address, setAddress] = useState(user?.address ?? '');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
 
   if (!user) return null;
+
+  const pickAvatar = async () => {
+    const granted = await ensureMediaLibraryPermission('Please allow photo library access to change your profile picture.');
+    if (!granted) return;
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+    if (result.canceled || !result.assets[0]) return;
+
+    setUploadingPhoto(true);
+    try {
+      await uploadAvatar(result.assets[0].uri);
+    } catch (e) {
+      Alert.alert('Could not upload photo', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const openEditModal = () => {
     setName(user.name);
     setEmail(user.email);
     setContactNumber(user.contactNumber ?? '');
     setAddress(user.address ?? '');
+    setCurrentPassword('');
+    setNewPassword('');
     setEditVisible(true);
   };
 
   const saveProfile = async () => {
     if (!name.trim() || !email.trim()) {
       Alert.alert('Missing information', 'Please fill in your name and email.');
+      return;
+    }
+    if ((currentPassword !== '' || newPassword !== '') && !(currentPassword !== '' && newPassword !== '')) {
+      Alert.alert('Missing password', 'Please fill in both your current and new password to change it.');
       return;
     }
     setSaving(true);
@@ -42,7 +75,11 @@ export default function AdminProfileScreen() {
         email: email.trim(),
         contactNumber: contactNumber.trim(),
         address: address.trim(),
+        currentPassword: currentPassword || undefined,
+        newPassword: newPassword || undefined,
       });
+      setCurrentPassword('');
+      setNewPassword('');
       setEditVisible(false);
     } catch (e) {
       Alert.alert('Could not save', e instanceof Error ? e.message : 'Please try again.');
@@ -58,14 +95,31 @@ export default function AdminProfileScreen() {
       subtitle="Manage your administrator account details."
       variant="compact">
       <View style={styles.profileCard}>
-        <LinearGradient colors={[Brand.teal, Brand.navy]} style={styles.avatar}>
-          <Text style={styles.avatarText}>{initialsFor(user.name)}</Text>
-        </LinearGradient>
+        <Pressable onPress={pickAvatar} disabled={uploadingPhoto} style={styles.avatarWrap} hitSlop={4}>
+          {user.profilePictureUrl ? (
+            <Image source={{ uri: user.profilePictureUrl }} style={styles.avatar} contentFit="cover" />
+          ) : (
+            <LinearGradient colors={[Brand.teal, Brand.navy]} style={styles.avatar}>
+              <Text style={styles.avatarText}>{initialsFor(user.name)}</Text>
+            </LinearGradient>
+          )}
+          <View style={styles.avatarEditBadge}>
+            {uploadingPhoto ? (
+              <ActivityIndicator size="small" color={Brand.white} />
+            ) : (
+              <Ionicons name="camera" size={13} color={Brand.white} />
+            )}
+          </View>
+        </Pressable>
         <Text style={styles.name}>{user.name}</Text>
         <Text style={styles.email}>{user.email}</Text>
         <View style={styles.roleBadge}>
           <Text style={styles.roleBadgeText}>Administrator</Text>
         </View>
+        <Pressable style={styles.uploadButton} onPress={pickAvatar} disabled={uploadingPhoto}>
+          <Ionicons name="image-outline" size={14} color={Brand.teal2} />
+          <Text style={styles.uploadButtonText}>{uploadingPhoto ? 'Uploading…' : 'Upload Image'}</Text>
+        </Pressable>
       </View>
 
       <Text style={styles.sectionTitle}>Account Information</Text>
@@ -114,6 +168,24 @@ export default function AdminProfileScreen() {
 
               <Text style={styles.fieldLabel}>Address</Text>
               <TextInput style={styles.modalInput} value={address} onChangeText={setAddress} />
+
+              <Text style={styles.fieldLabel}>Current Password</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={currentPassword}
+                onChangeText={setCurrentPassword}
+                secureTextEntry
+                autoCapitalize="none"
+              />
+
+              <Text style={styles.fieldLabel}>New Password</Text>
+              <TextInput
+                style={styles.modalInput}
+                value={newPassword}
+                onChangeText={setNewPassword}
+                secureTextEntry
+                autoCapitalize="none"
+              />
 
               <View style={styles.modalFooter}>
                 <Pressable style={styles.btnCancel} onPress={() => setEditVisible(false)} disabled={saving}>
@@ -171,18 +243,51 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 2 },
   },
+  avatarWrap: {
+    width: 68,
+    height: 68,
+    marginBottom: 4,
+  },
   avatar: {
     width: 68,
     height: 68,
     borderRadius: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 4,
   },
   avatarText: {
     fontFamily: BrandFonts.heading,
     fontSize: 22,
     color: Brand.white,
+  },
+  avatarEditBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: Brand.coral,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: Brand.white,
+  },
+  uploadButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    borderWidth: 1.5,
+    borderColor: Brand.border,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  uploadButtonText: {
+    fontFamily: BrandFonts.bodySemiBold,
+    fontSize: 11.5,
+    color: Brand.teal2,
   },
   name: {
     fontFamily: BrandFonts.heading,

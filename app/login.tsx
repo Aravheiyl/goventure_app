@@ -202,16 +202,6 @@ export default function LoginScreen() {
               </Pressable>
             </View>
 
-            <Pressable style={({ pressed }) => [styles.googleButton, pressed && styles.googleButtonPressed]}>
-              <Ionicons name="logo-google" size={18} color={Brand.navy} />
-              <Text style={styles.googleText}>Continue with Google</Text>
-            </Pressable>
-
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <View style={styles.dividerLine} />
-            </View>
-
             <View style={styles.footerRow}>
               <Text style={styles.footerText}>Don&apos;t have an account? </Text>
               <Pressable
@@ -370,34 +360,6 @@ const styles = StyleSheet.create({
     fontFamily: BrandFonts.bodySemiBold,
     fontSize: 16,
     color: Brand.white,
-  },
-  googleButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: Brand.white,
-    borderRadius: 16,
-    paddingVertical: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(13,59,102,0.12)',
-  },
-  googleButtonPressed: {
-    backgroundColor: Brand.sand,
-  },
-  googleText: {
-    fontFamily: BrandFonts.bodyMedium,
-    fontSize: 13.5,
-    color: Brand.navy,
-  },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: 'rgba(13,59,102,0.1)',
   },
   footerRow: {
     flexDirection: 'row',

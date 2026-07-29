@@ -2,20 +2,21 @@ import {
   apiCreateBooking,
   apiGetBooking,
   apiGetBookingCalendar,
+  apiGetBookingPrefill,
   apiListBookings,
   apiUpdateBookingStatus,
   BookingStatus,
+  NewBookingParams,
 } from '@/services/api';
 import { getStoredToken } from '@/services/auth';
 
-export async function createBooking(params: {
-  tourId: number;
-  tourDepartureDateId: number;
-  adults: number;
-  children?: number;
-  payMode: string;
-  payReference?: string;
-}) {
+/** Client-only. Everything the booking wizard needs before the client fills anything in. */
+export async function getBookingPrefill() {
+  const token = await getStoredToken();
+  return apiGetBookingPrefill(token);
+}
+
+export async function createBooking(params: NewBookingParams) {
   const token = await getStoredToken();
   const { booking } = await apiCreateBooking(token, params);
   return booking;
@@ -44,7 +45,7 @@ export async function getBookingCalendar(month: number, year: number) {
  * pay_status is always derived server-side from paidAmount vs. the booking's total. */
 export async function updateBookingStatus(
   bookingId: number,
-  params: { status?: BookingStatus; note?: string; paidAmount?: number },
+  params: { status?: BookingStatus; note?: string; paidAmount?: number; reason?: string; commissionAmount?: number | null },
 ) {
   const token = await getStoredToken();
   const { booking } = await apiUpdateBookingStatus(token, { bookingId, ...params });

@@ -6,7 +6,7 @@ import { ActivityIndicator, Alert, Modal, Pressable, StyleSheet, Text, TextInput
 import { AdminShell } from '@/components/admin/admin-shell';
 import { Brand, BrandFonts } from '@/constants/brand';
 import { useNotifications } from '@/contexts/notifications-context';
-import { AppNotification } from '@/services/api';
+import { AppNotification, NotificationCategory } from '@/services/api';
 import {
   createNotification,
   listNotifications,
@@ -14,6 +14,28 @@ import {
   markNotificationRead,
 } from '@/services/notifications';
 import { timeAgo } from '@/utils/format';
+
+// Mirrors the website's notifCategoryIconSvg() (helpers/notifications.php) —
+// same category-to-icon mapping, just Ionicons instead of inline SVG paths.
+const CATEGORY_ICONS: Record<NotificationCategory, keyof typeof Ionicons.glyphMap> = {
+  booking: 'briefcase-outline',
+  payment: 'card-outline',
+  document: 'document-text-outline',
+  message: 'chatbubble-outline',
+  security: 'shield-checkmark-outline',
+  reminder: 'alarm-outline',
+  system: 'megaphone-outline',
+};
+
+const CATEGORY_COLORS: Record<NotificationCategory, string> = {
+  booking: Brand.navy,
+  payment: Brand.teal2,
+  document: Brand.navy,
+  message: Brand.navy,
+  security: Brand.coral,
+  reminder: Brand.gold,
+  system: Brand.gold,
+};
 
 export default function AdminNotificationsScreen() {
   const { refresh } = useNotifications();
@@ -39,8 +61,8 @@ export default function AdminNotificationsScreen() {
         .then(refresh)
         .catch(() => {});
     }
-    if (item.conversationId) {
-      router.push(`/admin/messages/${item.conversationId}` as never);
+    if (item.category === 'message') {
+      router.push('/admin/messages' as never);
     }
   };
 
@@ -93,12 +115,8 @@ export default function AdminNotificationsScreen() {
             key={item.id}
             style={[styles.item, !item.read && styles.itemUnread]}
             onPress={() => handlePress(item)}>
-            <View style={[styles.iconChip, item.type === 'admin_broadcast' && styles.iconChipBroadcast]}>
-              <Ionicons
-                name={item.type === 'admin_broadcast' ? 'megaphone-outline' : 'chatbubble-outline'}
-                size={16}
-                color={Brand.white}
-              />
+            <View style={[styles.iconChip, { backgroundColor: CATEGORY_COLORS[item.category] }]}>
+              <Ionicons name={CATEGORY_ICONS[item.category]} size={16} color={Brand.white} />
             </View>
             <View style={styles.itemBody}>
               <Text style={[styles.itemTitle, !item.read && styles.itemTitleUnread]} numberOfLines={2}>
@@ -295,10 +313,6 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Brand.navy,
-  },
-  iconChipBroadcast: {
-    backgroundColor: Brand.gold,
   },
   itemBody: {
     flex: 1,

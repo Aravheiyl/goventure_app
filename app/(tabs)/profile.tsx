@@ -15,22 +15,17 @@ import {
 } from 'react-native';
 
 import { ClientShell } from '@/components/client/client-shell';
+import { DatePickerField } from '@/components/shared/date-picker-field';
+import { LegalModal, LegalTab } from '@/components/shared/legal-modal';
 import { Brand, BrandFonts } from '@/constants/brand';
 import { useAuth } from '@/contexts/auth-context';
 import { initialsFor } from '@/utils/format';
-
-function splitDob(dob: string | null): { mm: string; dd: string; yyyy: string } {
-  if (!dob) return { mm: '', dd: '', yyyy: '' };
-  const [y, m, d] = dob.split('-');
-  return { mm: m ?? '', dd: d ?? '', yyyy: y ?? '' };
-}
+import { ensureMediaLibraryPermission } from '@/utils/media-permissions';
 
 export default function ClientProfileScreen() {
   const { user, updateProfile, uploadAvatar } = useAuth();
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-
-  const dobParts = splitDob(user?.dateOfBirth ?? null);
 
   const [fname, setFname] = useState(user?.fname ?? '');
   const [mname, setMname] = useState(user?.mname ?? '');
@@ -39,13 +34,12 @@ export default function ClientProfileScreen() {
   const [contactNumber, setContactNumber] = useState(user?.contactNumber ?? '');
   const [address, setAddress] = useState(user?.address ?? '');
   const [country, setCountry] = useState(user?.country ?? '');
-  const [dobMonth, setDobMonth] = useState(dobParts.mm);
-  const [dobDay, setDobDay] = useState(dobParts.dd);
-  const [dobYear, setDobYear] = useState(dobParts.yyyy);
+  const [dateOfBirth, setDateOfBirth] = useState(user?.dateOfBirth ?? '');
   const [emergencyName, setEmergencyName] = useState(user?.emergencyContactName ?? '');
   const [emergencyNumber, setEmergencyNumber] = useState(user?.emergencyContactNumber ?? '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
   if (!user) return null;
 
@@ -54,11 +48,8 @@ export default function ClientProfileScreen() {
   const previewEmail = email.trim() || user.email;
 
   const pickAvatar = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Permission needed', 'Please allow photo library access to change your profile picture.');
-      return;
-    }
+    const granted = await ensureMediaLibraryPermission('Please allow photo library access to change your profile picture.');
+    if (!granted) return;
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: true,
@@ -83,19 +74,6 @@ export default function ClientProfileScreen() {
       return;
     }
 
-    let dateOfBirth: string | undefined;
-    const hasAnyDobPart = dobMonth.trim() !== '' || dobDay.trim() !== '' || dobYear.trim() !== '';
-    if (hasAnyDobPart) {
-      const mm = dobMonth.trim().padStart(2, '0');
-      const dd = dobDay.trim().padStart(2, '0');
-      const yyyy = dobYear.trim();
-      if (mm.length !== 2 || dd.length !== 2 || yyyy.length !== 4) {
-        Alert.alert('Invalid date of birth', 'Please fill in month, day, and year completely.');
-        return;
-      }
-      dateOfBirth = `${yyyy}-${mm}-${dd}`;
-    }
-
     if ((currentPassword !== '' || newPassword !== '') && !(currentPassword !== '' && newPassword !== '')) {
       Alert.alert('Missing password', 'Please fill in both your current and new password to change it.');
       return;
@@ -112,7 +90,7 @@ export default function ClientProfileScreen() {
         address: address.trim() || undefined,
         emergencyContactName: emergencyName.trim() || undefined,
         emergencyContactNumber: emergencyNumber.trim() || undefined,
-        dateOfBirth,
+        dateOfBirth: dateOfBirth || undefined,
         country: country.trim() || undefined,
         currentPassword: currentPassword || undefined,
         newPassword: newPassword || undefined,
@@ -173,36 +151,13 @@ export default function ClientProfileScreen() {
           keyboardType="phone-pad"
         />
 
-        <Text style={styles.fieldLabel}>Date of Birth</Text>
-        <View style={styles.dobRow}>
-          <TextInput
-            style={[styles.input, styles.dobInput]}
-            placeholder="MM"
-            placeholderTextColor={Brand.muted}
-            keyboardType="number-pad"
-            maxLength={2}
-            value={dobMonth}
-            onChangeText={setDobMonth}
-          />
-          <TextInput
-            style={[styles.input, styles.dobInput]}
-            placeholder="DD"
-            placeholderTextColor={Brand.muted}
-            keyboardType="number-pad"
-            maxLength={2}
-            value={dobDay}
-            onChangeText={setDobDay}
-          />
-          <TextInput
-            style={[styles.input, styles.dobInputYear]}
-            placeholder="YYYY"
-            placeholderTextColor={Brand.muted}
-            keyboardType="number-pad"
-            maxLength={4}
-            value={dobYear}
-            onChangeText={setDobYear}
-          />
-        </View>
+        <DatePickerField
+          label="Date of Birth"
+          value={dateOfBirth}
+          onChange={setDateOfBirth}
+          maximumDate={new Date()}
+          containerStyle={styles.dobField}
+        />
 
         <Field label="Country" value={country} onChangeText={setCountry} />
         <Field label="Address" value={address} onChangeText={setAddress} last />
@@ -237,6 +192,19 @@ export default function ClientProfileScreen() {
         />
       </FormSection>
 
+      <FormSection title="Legal">
+        <Pressable style={styles.legalRow} onPress={() => setLegalTab('terms')}>
+          <Ionicons name="document-text-outline" size={16} color={Brand.navy} />
+          <Text style={styles.legalRowText}>Terms of Service</Text>
+          <Ionicons name="chevron-forward" size={16} color={Brand.muted} />
+        </Pressable>
+        <Pressable style={[styles.legalRow, styles.legalRowLast]} onPress={() => setLegalTab('privacy')}>
+          <Ionicons name="shield-outline" size={16} color={Brand.navy} />
+          <Text style={styles.legalRowText}>Privacy Policy</Text>
+          <Ionicons name="chevron-forward" size={16} color={Brand.muted} />
+        </Pressable>
+      </FormSection>
+
       <Pressable style={styles.saveButton} onPress={saveProfile} disabled={saving}>
         {saving ? (
           <ActivityIndicator color={Brand.white} size="small" />
@@ -247,6 +215,8 @@ export default function ClientProfileScreen() {
           </>
         )}
       </Pressable>
+
+      <LegalModal visible={legalTab !== null} initialTab={legalTab ?? 'terms'} onClose={() => setLegalTab(null)} />
     </ClientShell>
   );
 }
@@ -390,6 +360,23 @@ const styles = StyleSheet.create({
   fieldSpacing: {
     marginBottom: 12,
   },
+  legalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f2f5',
+  },
+  legalRowLast: {
+    borderBottomWidth: 0,
+  },
+  legalRowText: {
+    flex: 1,
+    fontFamily: BrandFonts.bodySemiBold,
+    fontSize: 13,
+    color: Brand.navy,
+  },
   fieldLabel: {
     fontFamily: BrandFonts.bodyBold,
     fontSize: 10.5,
@@ -408,18 +395,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: Brand.navy,
   },
-  dobRow: {
-    flexDirection: 'row',
-    gap: 8,
+  dobField: {
     marginBottom: 12,
-  },
-  dobInput: {
-    flex: 1,
-    textAlign: 'center',
-  },
-  dobInputYear: {
-    flex: 1.4,
-    textAlign: 'center',
   },
   saveButton: {
     flexDirection: 'row',

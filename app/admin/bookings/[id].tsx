@@ -42,6 +42,10 @@ export default function BookingDetailScreen() {
   const [changingStatus, setChangingStatus] = useState(false);
   const [paidAmountInput, setPaidAmountInput] = useState('');
   const [savingPayment, setSavingPayment] = useState(false);
+  const [commissionInput, setCommissionInput] = useState('');
+  const [savingCommission, setSavingCommission] = useState(false);
+  const [cancelBoxOpen, setCancelBoxOpen] = useState(false);
+  const [cancelReasonInput, setCancelReasonInput] = useState('');
 
   const load = useCallback(() => {
     getBooking(bookingId)
@@ -49,6 +53,7 @@ export default function BookingDetailScreen() {
         setBooking(bk);
         setNote(bk.note ?? '');
         setPaidAmountInput(String(bk.paidAmount));
+        setCommissionInput(bk.adminCommissionAmount !== null ? String(bk.adminCommissionAmount) : '');
       })
       .catch(() => setBooking(null))
       .finally(() => setLoading(false));
@@ -104,11 +109,38 @@ export default function BookingDetailScreen() {
     }
   };
 
-  const confirmCancel = () => {
-    Alert.alert('Cancel this booking?', undefined, [
-      { text: 'No', style: 'cancel' },
-      { text: 'Yes, cancel', style: 'destructive', onPress: () => changeStatus('cancelled') },
-    ]);
+  const saveCommission = async () => {
+    const trimmed = commissionInput.trim();
+    const amount = trimmed ? Number(trimmed) : null;
+    if (trimmed && (Number.isNaN(amount) || (amount ?? 0) < 0)) {
+      Alert.alert('Invalid amount', 'Please enter a valid commission amount.');
+      return;
+    }
+    setSavingCommission(true);
+    try {
+      const updated = await updateBookingStatus(bookingId, { commissionAmount: amount });
+      setBooking(updated);
+      setCommissionInput(updated.adminCommissionAmount !== null ? String(updated.adminCommissionAmount) : '');
+      Alert.alert('Saved', 'Commission updated.');
+    } catch (e) {
+      Alert.alert('Could not save commission', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setSavingCommission(false);
+    }
+  };
+
+  const submitCancel = async () => {
+    setChangingStatus(true);
+    try {
+      const updated = await updateBookingStatus(bookingId, { status: 'cancelled', reason: cancelReasonInput.trim() });
+      setBooking(updated);
+      setCancelBoxOpen(false);
+      setCancelReasonInput('');
+    } catch (e) {
+      Alert.alert('Could not cancel booking', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setChangingStatus(false);
+    }
   };
 
   if (loading) {
@@ -218,15 +250,84 @@ export default function BookingDetailScreen() {
           </View>
         </View>
 
-        <Text style={styles.sectionTitle}>Client</Text>
+        {!!booking.travelers && booking.travelers.length > 0 && (
+          <>
+            <Text style={styles.sectionTitle}>Travelers</Text>
+            <View style={styles.travelersCard}>
+              {booking.travelers.map((tr, i) => (
+                <View key={i} style={[styles.travelerRow, i === booking.travelers!.length - 1 && { borderBottomWidth: 0 }]}>
+                  <Text style={styles.travelerName}>
+                    {tr.name} <Text style={styles.travelerType}>({tr.type})</Text>
+                  </Text>
+                  <Text style={styles.travelerIdStatus}>
+                    Valid ID: {tr.hasValidId ? tr.validIdType || 'Provided' : 'not provided'}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </>
+        )}
+
+        <Text style={styles.sectionTitle}>Client Information</Text>
         <View style={styles.clientSection}>
           <LinearGradient colors={[Brand.teal, Brand.navy]} style={styles.clientAvatar}>
             <Text style={styles.clientAvatarText}>{initialsFor(booking.userName)}</Text>
           </LinearGradient>
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={styles.clientName}>{booking.userName}</Text>
             <Text style={styles.clientEmail}>{booking.userEmail}</Text>
           </View>
+          <Pressable
+            style={styles.viewClientButton}
+            onPress={() => router.push(`/admin/accounts/${booking.userId}?type=client` as never)}>
+            <Ionicons name="person-outline" size={13} color={Brand.teal2} />
+            <Text style={styles.viewClientButtonText}>View Client</Text>
+          </Pressable>
+        </View>
+
+        <Text style={styles.sectionTitle}>Commission</Text>
+        <View style={styles.commissionCard}>
+          {booking.bookingType === 'charter' ? (
+            <>
+              <View style={styles.commissionModeRow}>
+                <Ionicons name="airplane-outline" size={14} color={Brand.teal2} />
+                <Text style={styles.commissionModeText}>Charter flight / cruise</Text>
+              </View>
+              <View style={styles.commissionAutoBox}>
+                <Text style={styles.commissionAutoText}>
+                  ₱{booking.commission.toLocaleString()} ({booking.adults + booking.children} pax × ₱2,000)
+                </Text>
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={styles.commissionModeRow}>
+                <Ionicons name="pricetag-outline" size={14} color={Brand.coral2} />
+                <Text style={styles.commissionModeText}>Personalized tour</Text>
+              </View>
+              <View style={styles.commissionInputRow}>
+                <TextInput
+                  style={styles.paymentInput}
+                  keyboardType="numeric"
+                  placeholder="Enter commission amount"
+                  placeholderTextColor={Brand.muted}
+                  value={commissionInput}
+                  onChangeText={setCommissionInput}
+                />
+                <Pressable style={styles.savePaymentButton} onPress={saveCommission} disabled={savingCommission}>
+                  {savingCommission ? (
+                    <ActivityIndicator color={Brand.white} size="small" />
+                  ) : (
+                    <Text style={styles.actionButtonText}>Save</Text>
+                  )}
+                </Pressable>
+              </View>
+            </>
+          )}
+          <Text style={styles.commissionHint}>
+            Charter flight and cruise tours earn a fixed ₱2,000 per passenger, calculated automatically. Personalized tours
+            use the amount you set here — this feeds directly into the dashboard&apos;s Commission Profit analytics.
+          </Text>
         </View>
 
         <Text style={styles.noteLabel}>Note:</Text>
@@ -271,16 +372,42 @@ export default function BookingDetailScreen() {
             <Ionicons name="mail-outline" size={15} color={Brand.navy} />
             <Text style={[styles.actionButtonText, { color: Brand.navy }]}>Message</Text>
           </Pressable>
-          {(booking.status === 'pending' || booking.status === 'confirmed') && (
+          {(booking.status === 'pending' || booking.status === 'confirmed') && !cancelBoxOpen && (
             <Pressable
               style={[styles.actionButton, styles.cancelButton]}
               disabled={changingStatus}
-              onPress={confirmCancel}>
+              onPress={() => setCancelBoxOpen(true)}>
               <Ionicons name="close" size={15} color={Brand.white} />
               <Text style={styles.actionButtonText}>Cancel Booking</Text>
             </Pressable>
           )}
         </View>
+
+        {cancelBoxOpen && (
+          <View style={styles.cancelBox}>
+            <Text style={styles.cancelBoxLabel}>Reason (optional — sent to the client)</Text>
+            <TextInput
+              style={styles.noteInput}
+              multiline
+              placeholder="Let the client know why this booking was cancelled…"
+              placeholderTextColor={Brand.muted}
+              value={cancelReasonInput}
+              onChangeText={setCancelReasonInput}
+            />
+            <View style={styles.cancelBoxActions}>
+              <Pressable style={[styles.actionButton, styles.messageButton]} onPress={() => setCancelBoxOpen(false)}>
+                <Text style={[styles.actionButtonText, { color: Brand.navy }]}>Back</Text>
+              </Pressable>
+              <Pressable style={[styles.actionButton, styles.cancelButton]} disabled={changingStatus} onPress={submitCancel}>
+                {changingStatus ? (
+                  <ActivityIndicator color={Brand.white} size="small" />
+                ) : (
+                  <Text style={styles.actionButtonText}>Confirm Cancel</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        )}
       </ScrollView>
     </View>
   );
@@ -428,6 +555,110 @@ const styles = StyleSheet.create({
     fontFamily: BrandFonts.body,
     fontSize: 11.5,
     color: Brand.muted,
+  },
+  viewClientButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1.5,
+    borderColor: Brand.teal,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  viewClientButtonText: {
+    fontFamily: BrandFonts.bodySemiBold,
+    fontSize: 11,
+    color: Brand.teal2,
+  },
+  travelersCard: {
+    backgroundColor: Brand.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Brand.border,
+    paddingHorizontal: 14,
+    marginBottom: 8,
+  },
+  travelerRow: {
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f2f5',
+  },
+  travelerName: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 13,
+    color: Brand.navy,
+  },
+  travelerType: {
+    fontFamily: BrandFonts.body,
+    fontWeight: 'normal',
+    color: Brand.muted,
+  },
+  travelerIdStatus: {
+    fontFamily: BrandFonts.body,
+    fontSize: 11,
+    color: Brand.muted,
+    marginTop: 2,
+  },
+  commissionCard: {
+    backgroundColor: Brand.white,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Brand.border,
+    padding: 12,
+    marginBottom: 8,
+    gap: 8,
+  },
+  commissionModeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  commissionModeText: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 12.5,
+    color: Brand.navy,
+  },
+  commissionAutoBox: {
+    backgroundColor: Brand.tealLight,
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  commissionAutoText: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 13,
+    color: Brand.navy,
+  },
+  commissionInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  commissionHint: {
+    fontFamily: BrandFonts.body,
+    fontSize: 10.5,
+    color: Brand.muted,
+    lineHeight: 15,
+  },
+  cancelBox: {
+    backgroundColor: '#fff5f5',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,107,107,0.3)',
+    padding: 12,
+    marginTop: 8,
+    gap: 8,
+  },
+  cancelBoxLabel: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 10.5,
+    color: Brand.navy,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  cancelBoxActions: {
+    flexDirection: 'row',
+    gap: 8,
   },
   paymentSection: {
     backgroundColor: Brand.white,

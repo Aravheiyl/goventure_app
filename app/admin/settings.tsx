@@ -1,150 +1,246 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardTypeOptions, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AdminShell } from '@/components/admin/admin-shell';
+import { LegalModal, LegalTab } from '@/components/shared/legal-modal';
 import { Brand, BrandFonts } from '@/constants/brand';
+import { CompanyBranding } from '@/services/api';
+import { getBranding, removeBrandingLogo, updateBranding, uploadBrandingLogo } from '@/services/branding';
+import { ensureMediaLibraryPermission } from '@/utils/media-permissions';
 
 export default function AdminSettingsScreen() {
-  const [newBookings, setNewBookings] = useState(true);
-  const [paymentUpdates, setPaymentUpdates] = useState(true);
-  const [clientMessages, setClientMessages] = useState(true);
-  const [documentSubmissions, setDocumentSubmissions] = useState(false);
-  const [compactList, setCompactList] = useState(false);
-  const [autoRefresh, setAutoRefresh] = useState(true);
-  const [twoFactor, setTwoFactor] = useState(false);
+  const [branding, setBranding] = useState<CompanyBranding | null>(null);
+  const [companyName, setCompanyName] = useState('');
+  const [businessAddress, setBusinessAddress] = useState('');
+  const [contactNumber, setContactNumber] = useState('');
+  const [email, setEmail] = useState('');
+  const [website, setWebsite] = useState('');
+  const [tinNumber, setTinNumber] = useState('');
+  const [registrationNumber, setRegistrationNumber] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+
+  const applyBranding = (b: CompanyBranding) => {
+    setBranding(b);
+    setCompanyName(b.companyName);
+    setBusinessAddress(b.businessAddress ?? '');
+    setContactNumber(b.contactNumber ?? '');
+    setEmail(b.email ?? '');
+    setWebsite(b.website ?? '');
+    setTinNumber(b.tinNumber ?? '');
+    setRegistrationNumber(b.registrationNumber ?? '');
+  };
+
+  const load = useCallback(() => {
+    getBranding()
+      .then(applyBranding)
+      .catch(() => {});
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
+
+  const save = async () => {
+    if (!companyName.trim()) {
+      Alert.alert('Company name required', 'Please enter your company name.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const b = await updateBranding({
+        companyName: companyName.trim(),
+        businessAddress: businessAddress.trim(),
+        contactNumber: contactNumber.trim(),
+        email: email.trim(),
+        website: website.trim(),
+        tinNumber: tinNumber.trim(),
+        registrationNumber: registrationNumber.trim(),
+      });
+      applyBranding(b);
+      Alert.alert('Saved', 'Company settings have been updated.');
+    } catch (e) {
+      Alert.alert('Could not save', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const pickLogo = async () => {
+    if (uploadingLogo) return;
+    const granted = await ensureMediaLibraryPermission('Please allow photo library access to choose a logo.');
+    if (!granted) return;
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
+    if (result.canceled || !result.assets[0]) return;
+
+    setUploadingLogo(true);
+    try {
+      const b = await uploadBrandingLogo(result.assets[0].uri);
+      applyBranding(b);
+    } catch (e) {
+      Alert.alert('Could not upload logo', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const removeLogo = () => {
+    Alert.alert('Remove company logo?', undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const b = await removeBrandingLogo();
+            applyBranding(b);
+          } catch (e) {
+            Alert.alert('Could not remove logo', e instanceof Error ? e.message : 'Please try again.');
+          }
+        },
+      },
+    ]);
+  };
 
   return (
     <AdminShell
       activeNav="settings"
       title="Settings"
-      subtitle="Manage notifications, preferences and account security."
+      subtitle="Manage your company branding and business details."
       variant="compact">
-      <Text style={styles.sectionTitle}>Notifications</Text>
-      <View style={styles.card}>
-        <ToggleRow
-          icon="calendar-outline"
-          label="New Bookings"
-          sub="Get notified when a client makes a new booking"
-          value={newBookings}
-          onValueChange={setNewBookings}
-        />
-        <ToggleRow
-          icon="card-outline"
-          label="Payment Updates"
-          sub="Alerts for received or pending payments"
-          value={paymentUpdates}
-          onValueChange={setPaymentUpdates}
-        />
-        <ToggleRow
-          icon="mail-outline"
-          label="Client Messages"
-          sub="Notify when a client sends a new message"
-          value={clientMessages}
-          onValueChange={setClientMessages}
-        />
-        <ToggleRow
-          icon="document-text-outline"
-          label="Document Submissions"
-          sub="Notify when a client uploads a document"
-          value={documentSubmissions}
-          onValueChange={setDocumentSubmissions}
-          last
-        />
-      </View>
+      {branding === null ? (
+        <ActivityIndicator color={Brand.teal} style={{ marginTop: 24 }} />
+      ) : (
+        <>
+          <Text style={styles.sectionTitle}>Company Logo</Text>
+          <View style={styles.logoCard}>
+            <Pressable style={styles.logoPreview} onPress={pickLogo} disabled={uploadingLogo}>
+              {uploadingLogo ? (
+                <ActivityIndicator color={Brand.teal} />
+              ) : branding.logoUrl ? (
+                <Image source={{ uri: branding.logoUrl }} style={styles.logoImage} contentFit="contain" />
+              ) : (
+                <>
+                  <Ionicons name="image-outline" size={22} color={Brand.muted} />
+                  <Text style={styles.logoPlaceholderText}>No logo</Text>
+                </>
+              )}
+            </Pressable>
+            <View style={styles.logoActions}>
+              <Pressable style={styles.logoActionBtn} onPress={pickLogo} disabled={uploadingLogo}>
+                <Ionicons name="cloud-upload-outline" size={14} color={Brand.teal2} />
+                <Text style={styles.logoActionText}>{branding.logoUrl ? 'Replace' : 'Upload'}</Text>
+              </Pressable>
+              {!!branding.logoUrl && (
+                <Pressable style={styles.logoActionBtn} onPress={removeLogo} disabled={uploadingLogo}>
+                  <Ionicons name="trash-outline" size={14} color={Brand.coral2} />
+                  <Text style={[styles.logoActionText, { color: Brand.coral2 }]}>Remove</Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
 
-      <Text style={styles.sectionTitle}>Preferences</Text>
-      <View style={styles.card}>
-        <ToggleRow
-          icon="list-outline"
-          label="Compact List View"
-          sub="Show more items per screen with smaller cards"
-          value={compactList}
-          onValueChange={setCompactList}
-        />
-        <ToggleRow
-          icon="refresh-outline"
-          label="Auto-refresh Dashboard"
-          sub="Keep stats and charts up to date automatically"
-          value={autoRefresh}
-          onValueChange={setAutoRefresh}
-          last
-        />
-      </View>
+          <Text style={styles.sectionTitle}>Company Details</Text>
+          <View style={styles.card}>
+            <Field label="Company Name" value={companyName} onChangeText={setCompanyName} placeholder="GoVenture Travel & Tours" />
+            <Field
+              label="Business Address"
+              value={businessAddress}
+              onChangeText={setBusinessAddress}
+              placeholder="123 Rizal St, Manila"
+            />
+            <Field
+              label="Contact Number"
+              value={contactNumber}
+              onChangeText={setContactNumber}
+              placeholder="+63 917 000 0000"
+              keyboardType="phone-pad"
+            />
+            <Field
+              label="Email"
+              value={email}
+              onChangeText={setEmail}
+              placeholder="info@goventure.test"
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
+            <Field label="Website" value={website} onChangeText={setWebsite} placeholder="https://goventure.test" autoCapitalize="none" />
+            <Field label="TIN Number" value={tinNumber} onChangeText={setTinNumber} placeholder="123-456-789" />
+            <Field
+              label="Registration Number"
+              value={registrationNumber}
+              onChangeText={setRegistrationNumber}
+              placeholder="REG-2024-001"
+              last
+            />
+          </View>
 
-      <Text style={styles.sectionTitle}>Security</Text>
+          <Pressable style={styles.saveButton} onPress={save} disabled={saving}>
+            {saving ? (
+              <ActivityIndicator color={Brand.white} size="small" />
+            ) : (
+              <>
+                <Ionicons name="checkmark-circle-outline" size={16} color={Brand.white} />
+                <Text style={styles.saveButtonText}>Save Changes</Text>
+              </>
+            )}
+          </Pressable>
+        </>
+      )}
+
+      <Text style={styles.sectionTitle}>Account</Text>
       <View style={styles.card}>
-        <ToggleRow
-          icon="shield-checkmark-outline"
-          label="Two-Factor Authentication"
-          sub="Require a one-time code when signing in"
-          value={twoFactor}
-          onValueChange={setTwoFactor}
-        />
-        <LinkRow
-          icon="lock-closed-outline"
-          label="Change Password"
-          onPress={() => router.push('/admin/profile' as never)}
-        />
-        <LinkRow
-          icon="person-circle-outline"
-          label="Edit Profile"
-          onPress={() => router.push('/admin/profile' as never)}
-          last
-        />
+        <LinkRow icon="lock-closed-outline" label="Change Password" onPress={() => router.push('/admin/profile' as never)} />
+        <LinkRow icon="person-circle-outline" label="Edit Profile" onPress={() => router.push('/admin/profile' as never)} last />
       </View>
 
       <Text style={styles.sectionTitle}>About</Text>
       <View style={styles.card}>
         <InfoRow label="App Version" value="1.0.0" />
-        <LinkRow
-          icon="document-text-outline"
-          label="Terms of Service"
-          onPress={() => Alert.alert('Terms of Service', 'This will open the GoVenture terms of service.')}
-        />
-        <LinkRow
-          icon="shield-outline"
-          label="Privacy Policy"
-          onPress={() => Alert.alert('Privacy Policy', 'This will open the GoVenture privacy policy.')}
-          last
-        />
+        <LinkRow icon="document-text-outline" label="Terms of Service" onPress={() => setLegalTab('terms')} />
+        <LinkRow icon="shield-outline" label="Privacy Policy" onPress={() => setLegalTab('privacy')} last />
       </View>
+
+      <LegalModal visible={legalTab !== null} initialTab={legalTab ?? 'terms'} onClose={() => setLegalTab(null)} />
     </AdminShell>
   );
 }
 
-function ToggleRow({
-  icon,
+function Field({
   label,
-  sub,
   value,
-  onValueChange,
+  onChangeText,
+  placeholder,
+  keyboardType,
+  autoCapitalize,
   last,
 }: {
-  icon: keyof typeof Ionicons.glyphMap;
   label: string;
-  sub: string;
-  value: boolean;
-  onValueChange: (v: boolean) => void;
+  value: string;
+  onChangeText: (v: string) => void;
+  placeholder: string;
+  keyboardType?: KeyboardTypeOptions;
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   last?: boolean;
 }) {
   return (
-    <View style={[styles.row, last && styles.rowLast]}>
-      <View style={styles.rowIconWrap}>
-        <Ionicons name={icon} size={16} color={Brand.navy} />
-      </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.rowLabel}>{label}</Text>
-        <Text style={styles.rowSub} numberOfLines={2}>
-          {sub}
-        </Text>
-      </View>
-      <Switch
+    <View style={[styles.fieldRow, last && styles.fieldRowLast]}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput
+        style={styles.fieldInput}
         value={value}
-        onValueChange={onValueChange}
-        trackColor={{ false: Brand.border, true: Brand.teal }}
-        thumbColor={Brand.white}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={Brand.muted}
+        keyboardType={keyboardType}
+        autoCapitalize={autoCapitalize}
       />
     </View>
   );
@@ -187,12 +283,98 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: Brand.navy,
   },
+  logoCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: Brand.white,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Brand.border,
+    padding: 14,
+  },
+  logoPreview: {
+    width: 72,
+    height: 72,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Brand.border,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fafbfc',
+  },
+  logoImage: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 10,
+  },
+  logoPlaceholderText: {
+    fontFamily: BrandFonts.body,
+    fontSize: 9.5,
+    color: Brand.muted,
+    marginTop: 3,
+  },
+  logoActions: {
+    gap: 8,
+  },
+  logoActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1.5,
+    borderColor: Brand.border,
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  logoActionText: {
+    fontFamily: BrandFonts.bodySemiBold,
+    fontSize: 12,
+    color: Brand.teal2,
+  },
   card: {
     backgroundColor: Brand.white,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: Brand.border,
     paddingHorizontal: 14,
+  },
+  fieldRow: {
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f2f5',
+  },
+  fieldRowLast: {
+    borderBottomWidth: 0,
+  },
+  fieldLabel: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 10.5,
+    color: Brand.navy,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: 6,
+  },
+  fieldInput: {
+    fontFamily: BrandFonts.body,
+    fontSize: 13,
+    color: Brand.navy,
+    padding: 0,
+  },
+  saveButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: Brand.coral,
+    borderRadius: 10,
+    paddingVertical: 13,
+  },
+  saveButtonText: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 13,
+    color: Brand.white,
   },
   row: {
     flexDirection: 'row',
@@ -217,12 +399,6 @@ const styles = StyleSheet.create({
     fontFamily: BrandFonts.bodySemiBold,
     fontSize: 13,
     color: Brand.navy,
-  },
-  rowSub: {
-    fontFamily: BrandFonts.body,
-    fontSize: 10.5,
-    color: Brand.muted,
-    marginTop: 1,
   },
   rowValue: {
     fontFamily: BrandFonts.bodySemiBold,

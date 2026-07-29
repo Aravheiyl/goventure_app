@@ -32,7 +32,6 @@ import { CloudPuffs, CornerLeaf, WaveDivider } from '@/components/onboarding/dec
 import { Brand, BrandFonts } from '@/constants/brand';
 import { useAuth } from '@/contexts/auth-context';
 import { useNotifications } from '@/contexts/notifications-context';
-import { CLIENT_EMAIL, CLIENT_NAME } from '@/components/client/sample-data';
 
 export type ClientNavKey =
   | 'home'
@@ -41,7 +40,8 @@ export type ClientNavKey =
   | 'documents'
   | 'messages'
   | 'notifications'
-  | 'profile';
+  | 'profile'
+  | 'plan-trip';
 
 const NAV_ITEMS: { key: ClientNavKey; label: string; icon: keyof typeof Ionicons.glyphMap; href: string }[] = [
   { key: 'home', label: 'Home', icon: 'home-outline', href: '/(tabs)/home' },
@@ -50,12 +50,13 @@ const NAV_ITEMS: { key: ClientNavKey; label: string; icon: keyof typeof Ionicons
   { key: 'notifications', label: 'Notifications', icon: 'notifications-outline', href: '/(tabs)/notifications' },
   { key: 'bookings', label: 'My Bookings', icon: 'briefcase-outline', href: '/(tabs)/bookings' },
   { key: 'documents', label: 'Documents', icon: 'document-text-outline', href: '/(tabs)/documents' },
+  { key: 'plan-trip', label: 'Plan a Trip', icon: 'compass-outline', href: '/(tabs)/plan-trip' },
   { key: 'profile', label: 'Profile', icon: 'person-circle-outline', href: '/(tabs)/profile' },
 ];
 
 // The four most common destinations live in the bottom nav; the rest sit in the drawer.
 const BOTTOM_NAV_KEYS: ClientNavKey[] = ['messages', 'home', 'notifications', 'tours'];
-const DRAWER_KEYS: ClientNavKey[] = ['bookings', 'documents', 'profile'];
+const DRAWER_KEYS: ClientNavKey[] = ['plan-trip', 'bookings', 'documents', 'profile'];
 
 function getSectionMeta(activeNav: ClientNavKey) {
   return NAV_ITEMS.find((item) => item.key === activeNav) ?? NAV_ITEMS[0];
@@ -77,8 +78,8 @@ export function ClientShell({
 }) {
   const { width } = useWindowDimensions();
   const { user, signOut } = useAuth();
-  const displayName = user?.name ?? CLIENT_NAME;
-  const displayEmail = user?.email ?? CLIENT_EMAIL;
+  const displayName = user?.name ?? 'Traveler';
+  const displayEmail = user?.email ?? '';
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [logoutVisible, setLogoutVisible] = useState(false);
 

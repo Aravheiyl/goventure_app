@@ -41,6 +41,7 @@ export type AdminNavKey =
   | 'messages'
   | 'notifications'
   | 'tours'
+  | 'custom-tours'
   | 'calendar'
   | 'payments'
   | 'accounts'
@@ -54,6 +55,7 @@ const NAV_ITEMS: { key: AdminNavKey; label: string; icon: keyof typeof Ionicons.
   { key: 'messages', label: 'Messages', icon: 'mail-outline', href: '/admin/messages' },
   { key: 'notifications', label: 'Notifications', icon: 'notifications-outline', href: '/admin/notifications' },
   { key: 'tours', label: 'Tours', icon: 'map-outline', href: '/admin/tours' },
+  { key: 'custom-tours', label: 'Custom Trip Requests', icon: 'compass-outline', href: '/admin/custom-tours' },
   { key: 'calendar', label: 'Calendar', icon: 'calendar-outline', href: '/admin/calendar' },
   { key: 'payments', label: 'Payments', icon: 'card-outline', href: '/admin/payments' },
   { key: 'accounts', label: 'Accounts', icon: 'people-outline', href: '/admin/accounts' },
@@ -63,7 +65,7 @@ const NAV_ITEMS: { key: AdminNavKey; label: string; icon: keyof typeof Ionicons.
 
 // Full menu lives in the drawer; the four most common destinations get their
 // own floating bottom nav instead of being duplicated in both places.
-const DRAWER_KEYS: AdminNavKey[] = ['tours', 'documents', 'payments', 'calendar', 'accounts', 'profile', 'settings'];
+const DRAWER_KEYS: AdminNavKey[] = ['tours', 'custom-tours', 'documents', 'payments', 'calendar', 'accounts', 'profile', 'settings'];
 const BOTTOM_NAV_KEYS: AdminNavKey[] = ['dashboard', 'bookings', 'messages', 'notifications'];
 
 // Pending-item counts shown as coral badges in the drawer; omitted keys render no badge.

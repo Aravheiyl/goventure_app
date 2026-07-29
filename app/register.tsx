@@ -31,6 +31,7 @@ import { OpeningFlight } from '@/components/auth/opening-flight';
 import { PasswordChecklist } from '@/components/auth/password-checklist';
 import { WelcomeModal } from '@/components/auth/welcome-modal';
 import { CloudPuffs, CornerLeaf, WaveDivider } from '@/components/onboarding/decor';
+import { LegalModal, LegalTab } from '@/components/shared/legal-modal';
 import { Brand, BrandFonts } from '@/constants/brand';
 import { useAuth } from '@/contexts/auth-context';
 import { AuthUser } from '@/services/api';
@@ -49,6 +50,7 @@ export default function RegisterScreen() {
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [accountCreated, setAccountCreated] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
   const waveSway = useSharedValue(0);
   const cloudDrift = useSharedValue(0);
@@ -194,8 +196,14 @@ export default function RegisterScreen() {
                   {agreedToTerms && <Ionicons name="checkmark" size={12} color={Brand.white} />}
                 </View>
                 <Text style={styles.termsText}>
-                  I agree to the <Text style={styles.termsLink}>Terms & Conditions</Text> and{' '}
-                  <Text style={styles.termsLink}>Privacy Policy</Text>
+                  I agree to the{' '}
+                  <Text style={styles.termsLink} onPress={() => setLegalTab('terms')}>
+                    Terms & Conditions
+                  </Text>{' '}
+                  and{' '}
+                  <Text style={styles.termsLink} onPress={() => setLegalTab('privacy')}>
+                    Privacy Policy
+                  </Text>
                 </Text>
               </Pressable>
 
@@ -215,16 +223,6 @@ export default function RegisterScreen() {
                   </>
                 )}
               </Pressable>
-            </View>
-
-            <Pressable style={({ pressed }) => [styles.googleButton, pressed && styles.googleButtonPressed]}>
-              <Ionicons name="logo-google" size={18} color={Brand.navy} />
-              <Text style={styles.googleText}>Continue with Google</Text>
-            </Pressable>
-
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <View style={styles.dividerLine} />
             </View>
 
             <View style={styles.footerRow}>
@@ -247,6 +245,8 @@ export default function RegisterScreen() {
         buttonLabel="Get Started"
         onContinue={() => router.replace('/(tabs)/home' as never)}
       />
+
+      <LegalModal visible={legalTab !== null} initialTab={legalTab ?? 'terms'} onClose={() => setLegalTab(null)} />
     </View>
   );
 }
@@ -382,34 +382,6 @@ const styles = StyleSheet.create({
     fontFamily: BrandFonts.bodySemiBold,
     fontSize: 16,
     color: Brand.white,
-  },
-  googleButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: Brand.white,
-    borderRadius: 16,
-    paddingVertical: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(13,59,102,0.12)',
-  },
-  googleButtonPressed: {
-    backgroundColor: Brand.sand,
-  },
-  googleText: {
-    fontFamily: BrandFonts.bodyMedium,
-    fontSize: 13.5,
-    color: Brand.navy,
-  },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: 'rgba(13,59,102,0.1)',
   },
   footerRow: {
     flexDirection: 'row',

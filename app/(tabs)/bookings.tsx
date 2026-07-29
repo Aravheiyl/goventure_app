@@ -19,11 +19,21 @@ import {
 import { gradientFor } from '@/components/admin/gradients';
 import { ClientShell } from '@/components/client/client-shell';
 import { Brand, BrandFonts } from '@/constants/brand';
-import { ApiBooking, BookingStatus, TourReviewAspects } from '@/services/api';
+import {
+  ApiBooking,
+  BookingStatus,
+  PayableInstallment,
+  PaymentScheduleResponse,
+  ReuploadablePayment,
+  ScheduleInstallmentStatus,
+  TourReviewAspects,
+} from '@/services/api';
 import { listBookings } from '@/services/bookings';
 import { getOrCreateConversation } from '@/services/messages';
+import { getPaymentSchedule, listPayModeNames, reuploadPayment, submitFinalPayment } from '@/services/payments';
 import { submitTourReview } from '@/services/tours';
 import { formatDate } from '@/utils/format';
+import { ensureMediaLibraryPermission } from '@/utils/media-permissions';
 
 const REVIEW_ASPECTS: { key: keyof TourReviewAspects; label: string }[] = [
   { key: 'service', label: 'Service' },
@@ -53,6 +63,24 @@ const PAY_STATUS_STYLES: Record<string, { bg: string; fg: string }> = {
   'Partially Paid': { bg: '#fde8cc', fg: '#7c4700' },
   Pending: { bg: '#fff3cd', fg: '#856404' },
 };
+
+const SCHEDULE_STATUS_STYLES: Record<ScheduleInstallmentStatus, { bg: string; fg: string }> = {
+  paid: { bg: '#d1e7dd', fg: '#0a5c36' },
+  pending: { bg: '#fff3cd', fg: '#856404' },
+  overdue: { bg: '#f8d7da', fg: '#842029' },
+  waived: { bg: '#e2e3e5', fg: '#41464b' },
+};
+
+// `payments.status` is a free-form string set by the website's admin verify/reject
+// flow ('fully paid' | 'partially paid' | 'pending' | 'rejected'), distinct from
+// payment_schedule's own status enum above.
+const LEDGER_STATUS_STYLES: Record<string, { bg: string; fg: string }> = {
+  'fully paid': { bg: '#d1e7dd', fg: '#0a5c36' },
+  'partially paid': { bg: '#d1e7dd', fg: '#0a5c36' },
+  pending: { bg: '#fff3cd', fg: '#856404' },
+  rejected: { bg: '#f8d7da', fg: '#842029' },
+};
+const DEFAULT_LEDGER_STATUS_STYLE = { bg: '#e2e3e5', fg: '#41464b' };
 
 type TabKey = 'all' | 'upcoming' | 'completed' | 'cancelled';
 
@@ -103,6 +131,13 @@ export default function ClientBookingsScreen() {
   const [reviewText, setReviewText] = useState('');
   const [reviewPhotos, setReviewPhotos] = useState<string[]>([]);
   const [submittingReview, setSubmittingReview] = useState(false);
+  const [paymentSchedule, setPaymentSchedule] = useState<PaymentScheduleResponse | null>(null);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [payModalInstallment, setPayModalInstallment] = useState<PayableInstallment | null>(null);
+  const [payModeOptions, setPayModeOptions] = useState<string[]>([]);
+  const [selectedPayMode, setSelectedPayMode] = useState('');
+  const [submittingPayment, setSubmittingPayment] = useState(false);
+  const [reuploadingPaymentId, setReuploadingPaymentId] = useState<number | null>(null);
 
   const load = useCallback(() => {
     listBookings()
@@ -110,9 +145,78 @@ export default function ClientBookingsScreen() {
       .catch(() => setBookings([]));
   }, []);
 
+  const refreshSchedule = (bookingId: number) => {
+    getPaymentSchedule(bookingId)
+      .then(setPaymentSchedule)
+      .catch(() => {});
+  };
+
+  const openDetails = (bk: ApiBooking) => {
+    setDetailsBooking(bk);
+    setPaymentSchedule(null);
+    setScheduleLoading(true);
+    getPaymentSchedule(bk.id)
+      .then(setPaymentSchedule)
+      .catch(() => setPaymentSchedule(null))
+      .finally(() => setScheduleLoading(false));
+  };
+
+  const openPayModal = (installment: PayableInstallment) => {
+    setSelectedPayMode(payModeOptions[0] ?? '');
+    setPayModalInstallment(installment);
+  };
+
+  const submitPayBalance = async () => {
+    if (!payModalInstallment || !detailsBooking) return;
+    if (!selectedPayMode) {
+      Alert.alert('Payment method required', 'Please select a payment method.');
+      return;
+    }
+    const granted = await ensureMediaLibraryPermission('Please allow photo library access to upload proof of payment.');
+    if (!granted) return;
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    if (result.canceled || !result.assets[0]) return;
+
+    setSubmittingPayment(true);
+    try {
+      await submitFinalPayment(payModalInstallment.scheduleId, selectedPayMode, result.assets[0].uri);
+      setPayModalInstallment(null);
+      refreshSchedule(detailsBooking.id);
+      load();
+      Alert.alert('Submitted', 'Your payment proof has been submitted for review.');
+    } catch (e) {
+      Alert.alert('Could not submit payment', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setSubmittingPayment(false);
+    }
+  };
+
+  const handleReuploadProof = async (payment: ReuploadablePayment) => {
+    if (!detailsBooking) return;
+    const granted = await ensureMediaLibraryPermission('Please allow photo library access to upload proof of payment.');
+    if (!granted) return;
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    if (result.canceled || !result.assets[0]) return;
+
+    setReuploadingPaymentId(payment.paymentId);
+    try {
+      await reuploadPayment(payment.paymentId, result.assets[0].uri);
+      refreshSchedule(detailsBooking.id);
+      load();
+      Alert.alert('Submitted', 'Your new proof of payment has been submitted for review.');
+    } catch (e) {
+      Alert.alert('Could not submit payment', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setReuploadingPaymentId(null);
+    }
+  };
+
   useFocusEffect(
     useCallback(() => {
       load();
+      listPayModeNames()
+        .then(setPayModeOptions)
+        .catch(() => {});
     }, [load]),
   );
 
@@ -146,11 +250,8 @@ export default function ClientBookingsScreen() {
   const pickReviewPhotos = async () => {
     const remaining = 5 - reviewPhotos.length;
     if (remaining <= 0) return;
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Permission needed', 'Please allow photo library access to add photos.');
-      return;
-    }
+    const granted = await ensureMediaLibraryPermission('Please allow photo library access to add photos.');
+    if (!granted) return;
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       quality: 0.7,
@@ -283,7 +384,7 @@ export default function ClientBookingsScreen() {
               </View>
 
               <View style={styles.actionsRow}>
-                <Pressable style={styles.actionButton} onPress={() => setDetailsBooking(bk)}>
+                <Pressable style={styles.actionButton} onPress={() => openDetails(bk)}>
                   <Ionicons name="document-text-outline" size={13} color={Brand.navy} />
                   <Text style={styles.actionButtonText}>Details</Text>
                 </Pressable>
@@ -314,6 +415,9 @@ export default function ClientBookingsScreen() {
 
       <BookingDetailsModal
         booking={detailsBooking}
+        paymentSchedule={paymentSchedule}
+        scheduleLoading={scheduleLoading}
+        reuploadingPaymentId={reuploadingPaymentId}
         onClose={() => setDetailsBooking(null)}
         onMessage={(bk) => {
           setDetailsBooking(null);
@@ -323,6 +427,18 @@ export default function ClientBookingsScreen() {
           setDetailsBooking(null);
           openReviewModal(bk);
         }}
+        onPayBalance={openPayModal}
+        onReuploadProof={handleReuploadProof}
+      />
+
+      <PayBalanceModal
+        installment={payModalInstallment}
+        payModeOptions={payModeOptions}
+        payMode={selectedPayMode}
+        submitting={submittingPayment}
+        onChangePayMode={setSelectedPayMode}
+        onCancel={() => setPayModalInstallment(null)}
+        onSubmit={submitPayBalance}
       />
 
       <ReviewModal
@@ -346,14 +462,24 @@ export default function ClientBookingsScreen() {
 
 function BookingDetailsModal({
   booking,
+  paymentSchedule,
+  scheduleLoading,
+  reuploadingPaymentId,
   onClose,
   onMessage,
   onReview,
+  onPayBalance,
+  onReuploadProof,
 }: {
   booking: ApiBooking | null;
+  paymentSchedule: PaymentScheduleResponse | null;
+  scheduleLoading: boolean;
+  reuploadingPaymentId: number | null;
   onClose: () => void;
   onMessage: (bk: ApiBooking) => void;
   onReview: (bk: ApiBooking) => void;
+  onPayBalance: (installment: PayableInstallment) => void;
+  onReuploadProof: (payment: ReuploadablePayment) => void;
 }) {
   if (!booking) return null;
   const statusStyle = STATUS_STYLES[booking.status];
@@ -411,6 +537,93 @@ function BookingDetailsModal({
               </View>
             </View>
 
+            {scheduleLoading && <ActivityIndicator color={Brand.teal} style={styles.scheduleLoading} />}
+
+            {!!(paymentSchedule && (paymentSchedule.schedule.length || paymentSchedule.payments.length)) && (
+              <View style={styles.scheduleBox}>
+                {!!paymentSchedule.schedule.length && <Text style={styles.fieldLabel}>Payment Schedule</Text>}
+                {paymentSchedule.schedule.map((inst) => (
+                  <View key={inst.scheduleId} style={styles.scheduleRow}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.scheduleLabel} numberOfLines={1}>
+                        {inst.label}
+                      </Text>
+                      <Text style={styles.scheduleDue}>Due {formatIsoDate(inst.dueDate)}</Text>
+                    </View>
+                    <Text style={styles.scheduleAmount}>₱{inst.amount.toLocaleString()}</Text>
+                    <View style={[styles.scheduleStatusBadge, { backgroundColor: SCHEDULE_STATUS_STYLES[inst.status].bg }]}>
+                      <Text style={[styles.scheduleStatusText, { color: SCHEDULE_STATUS_STYLES[inst.status].fg }]}>
+                        {inst.status}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+
+                {!!paymentSchedule.payments.length && (
+                  <View style={styles.ledgerBox}>
+                    <Text style={styles.ledgerTitle}>Payment History</Text>
+                    {paymentSchedule.payments.map((p) => (
+                      <View key={p.paymentId} style={styles.ledgerRow}>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={styles.ledgerMode}>{p.payMode}</Text>
+                          <Text style={styles.ledgerDate}>{formatDate(p.paymentDate)}</Text>
+                        </View>
+                        <Text style={styles.ledgerAmount}>₱{p.payAmount.toLocaleString()}</Text>
+                        <View
+                          style={[
+                            styles.scheduleStatusBadge,
+                            { backgroundColor: (LEDGER_STATUS_STYLES[p.status] ?? DEFAULT_LEDGER_STATUS_STYLE).bg },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.scheduleStatusText,
+                              { color: (LEDGER_STATUS_STYLES[p.status] ?? DEFAULT_LEDGER_STATUS_STYLE).fg },
+                            ]}>
+                            {p.status}
+                          </Text>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+                {paymentSchedule.reuploadablePayment ? (
+                  <View style={styles.rejectedBox}>
+                    <View style={styles.rejectedTitleRow}>
+                      <Ionicons name="alert-circle" size={14} color={Brand.coral} />
+                      <Text style={styles.rejectedTitle}>Payment Rejected</Text>
+                    </View>
+                    {!!paymentSchedule.reuploadablePayment.rejectionReason && (
+                      <Text style={styles.rejectedReason}>{paymentSchedule.reuploadablePayment.rejectionReason}</Text>
+                    )}
+                    <Pressable
+                      style={styles.payActionButton}
+                      disabled={reuploadingPaymentId === paymentSchedule.reuploadablePayment.paymentId}
+                      onPress={() => onReuploadProof(paymentSchedule.reuploadablePayment!)}>
+                      {reuploadingPaymentId === paymentSchedule.reuploadablePayment.paymentId ? (
+                        <ActivityIndicator color={Brand.white} size="small" />
+                      ) : (
+                        <>
+                          <Ionicons name="cloud-upload-outline" size={13} color={Brand.white} />
+                          <Text style={styles.payActionButtonText}>Re-upload Proof</Text>
+                        </>
+                      )}
+                    </Pressable>
+                  </View>
+                ) : (
+                  paymentSchedule.payableInstallment && (
+                    <Pressable style={styles.payActionButton} onPress={() => onPayBalance(paymentSchedule.payableInstallment!)}>
+                      <Ionicons name="wallet-outline" size={13} color={Brand.white} />
+                      <Text style={styles.payActionButtonText}>
+                        Pay {paymentSchedule.payableInstallment.label} · ₱
+                        {paymentSchedule.payableInstallment.amount.toLocaleString()}
+                      </Text>
+                    </Pressable>
+                  )
+                )}
+              </View>
+            )}
+
             {booking.hasReview && (
               <View style={styles.yourReviewBox}>
                 <Text style={styles.yourReviewLabel}>Your Review</Text>
@@ -458,6 +671,76 @@ function BookingDetailsModal({
               )}
             </View>
           </ScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+function PayBalanceModal({
+  installment,
+  payModeOptions,
+  payMode,
+  submitting,
+  onChangePayMode,
+  onCancel,
+  onSubmit,
+}: {
+  installment: PayableInstallment | null;
+  payModeOptions: string[];
+  payMode: string;
+  submitting: boolean;
+  onChangePayMode: (mode: string) => void;
+  onCancel: () => void;
+  onSubmit: () => void;
+}) {
+  if (!installment) return null;
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
+      <Pressable style={styles.modalBackdrop} onPress={onCancel}>
+        <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle} numberOfLines={1}>
+              Pay {installment.label}
+            </Text>
+            <Pressable onPress={onCancel} hitSlop={6}>
+              <Ionicons name="close" size={18} color={Brand.muted} />
+            </Pressable>
+          </View>
+
+          <Text style={styles.payAmountDue}>₱{installment.amount.toLocaleString()}</Text>
+          <Text style={styles.photoHint}>Due {formatIsoDate(installment.dueDate)}</Text>
+
+          <Text style={styles.fieldLabel}>Payment Method</Text>
+          <View style={styles.typeRow}>
+            {payModeOptions.map((opt) => (
+              <Pressable
+                key={opt}
+                style={[styles.typeOpt, payMode === opt && styles.typeOptSel]}
+                onPress={() => onChangePayMode(opt)}>
+                <Text style={[styles.typeOptText, payMode === opt && styles.typeOptTextSel]}>{opt}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={styles.photoHint}>You&apos;ll be asked to choose your proof-of-payment screenshot next.</Text>
+
+          <View style={styles.modalFooter}>
+            <Pressable style={styles.btnCancel} onPress={onCancel} disabled={submitting}>
+              <Text style={styles.btnCancelText}>Cancel</Text>
+            </Pressable>
+            <Pressable style={styles.btnSubmit} onPress={onSubmit} disabled={submitting}>
+              {submitting ? (
+                <ActivityIndicator color={Brand.white} size="small" />
+              ) : (
+                <>
+                  <Ionicons name="image-outline" size={13} color={Brand.white} />
+                  <Text style={styles.btnSubmitText}>Choose Proof & Submit</Text>
+                </>
+              )}
+            </Pressable>
+          </View>
         </Pressable>
       </Pressable>
     </Modal>
@@ -1116,5 +1399,150 @@ const styles = StyleSheet.create({
     fontFamily: BrandFonts.bodyBold,
     fontSize: 12.5,
     color: Brand.white,
+  },
+  scheduleLoading: {
+    marginTop: 14,
+  },
+  scheduleBox: {
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#f0f2f5',
+  },
+  scheduleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f2f5',
+  },
+  scheduleLabel: {
+    fontFamily: BrandFonts.bodySemiBold,
+    fontSize: 12.5,
+    color: Brand.navy,
+  },
+  scheduleDue: {
+    fontFamily: BrandFonts.body,
+    fontSize: 10.5,
+    color: Brand.muted,
+    marginTop: 1,
+  },
+  scheduleAmount: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 12.5,
+    color: Brand.navy,
+  },
+  scheduleStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 20,
+  },
+  scheduleStatusText: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 9,
+    textTransform: 'capitalize',
+  },
+  ledgerBox: {
+    marginTop: 6,
+  },
+  ledgerTitle: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 10.5,
+    color: Brand.navy,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  ledgerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  ledgerMode: {
+    fontFamily: BrandFonts.bodyMedium,
+    fontSize: 11.5,
+    color: Brand.navy,
+  },
+  ledgerDate: {
+    fontFamily: BrandFonts.body,
+    fontSize: 10,
+    color: Brand.muted,
+    marginTop: 1,
+  },
+  ledgerAmount: {
+    fontFamily: BrandFonts.bodySemiBold,
+    fontSize: 11.5,
+    color: Brand.navy,
+  },
+  rejectedBox: {
+    backgroundColor: '#fdeceb',
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 10,
+    gap: 6,
+  },
+  rejectedTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  rejectedTitle: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 11.5,
+    color: Brand.coral,
+  },
+  rejectedReason: {
+    fontFamily: BrandFonts.body,
+    fontSize: 11.5,
+    color: '#7a2a20',
+    lineHeight: 16,
+  },
+  payActionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: Brand.coral,
+    borderRadius: 9,
+    paddingVertical: 10,
+    marginTop: 10,
+  },
+  payActionButtonText: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 12,
+    color: Brand.white,
+  },
+  payAmountDue: {
+    fontFamily: BrandFonts.heading,
+    fontSize: 24,
+    color: Brand.navy,
+    marginTop: 2,
+  },
+  typeRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  typeOpt: {
+    flex: 1,
+    borderWidth: 1.5,
+    borderColor: Brand.border,
+    borderRadius: 8,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  typeOptSel: {
+    borderColor: Brand.teal,
+    backgroundColor: Brand.tealLight,
+  },
+  typeOptText: {
+    fontFamily: BrandFonts.bodySemiBold,
+    fontSize: 11.5,
+    color: Brand.muted,
+  },
+  typeOptTextSel: {
+    color: Brand.teal2,
   },
 });

@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect } from 'expo-router';
+import * as Sharing from 'expo-sharing';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,15 +19,25 @@ import {
 
 import { AdminShell } from '@/components/admin/admin-shell';
 import { Brand, BrandFonts } from '@/constants/brand';
-import { AdminPayment, PaymentMethodOption, PaymentsListResponse, PaymentTab } from '@/services/api';
+import {
+  AdminPayment,
+  PaymentMethodOption,
+  PaymentsExportDateRange,
+  PaymentsExportFormat,
+  PaymentsExportStatus,
+  PaymentsListResponse,
+  PaymentTab,
+} from '@/services/api';
 import {
   createPaymentMethod,
   deletePaymentMethod,
   getPaymentProofUrl,
+  getPaymentsExportUrl,
   listPayments,
   rejectPayment,
   verifyPayment,
 } from '@/services/payments';
+import { ensureMediaLibraryPermission } from '@/utils/media-permissions';
 
 const METHOD_COLORS: Record<PaymentMethodOption['methodName'], string> = {
   GCash: '#0074D9',
@@ -61,6 +73,36 @@ const MODE_FILTERS = ['All', 'GCash', 'Maya', 'Bank Transfer', 'Cash', 'Card'];
 
 const METHOD_TYPE_OPTIONS: PaymentMethodOption['methodName'][] = ['GCash', 'Maya', 'Bank Transfer'];
 
+const EXPORT_FORMAT_OPTIONS: { key: PaymentsExportFormat; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { key: 'pdf', label: 'PDF', icon: 'document-text-outline' },
+  { key: 'xlsx', label: 'Excel (.xlsx)', icon: 'grid-outline' },
+  { key: 'csv', label: 'CSV', icon: 'list-outline' },
+];
+
+const EXPORT_DATE_RANGE_OPTIONS: { key: PaymentsExportDateRange; label: string }[] = [
+  { key: 'this_month', label: 'This Month' },
+  { key: 'last_month', label: 'Last Month' },
+  { key: 'this_year', label: 'This Year' },
+  { key: 'last_7_days', label: 'Last 7 Days' },
+  { key: 'last_30_days', label: 'Last 30 Days' },
+  { key: 'all_time', label: 'All Time' },
+];
+
+const EXPORT_STATUS_OPTIONS: { key: PaymentsExportStatus; label: string }[] = [
+  { key: 'all', label: 'All Statuses' },
+  { key: 'fully_paid', label: 'Fully Paid' },
+  { key: 'partial', label: 'Partially Paid' },
+  { key: 'pending', label: 'Pending' },
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'rejected', label: 'Rejected' },
+];
+
+const EXPORT_MIME_TYPES: Record<PaymentsExportFormat, string> = {
+  pdf: 'application/pdf',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  csv: 'text/csv',
+};
+
 export default function AdminPaymentsScreen() {
   const [tab, setTab] = useState<PaymentTab>('all');
   const [query, setQuery] = useState('');
@@ -77,6 +119,17 @@ export default function AdminPaymentsScreen() {
   const [accountNumber, setAccountNumber] = useState('');
   const [qrImageUri, setQrImageUri] = useState<string | null>(null);
   const [savingMethod, setSavingMethod] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+
+  const [exportModalVisible, setExportModalVisible] = useState(false);
+  const [exportFormat, setExportFormat] = useState<PaymentsExportFormat>('pdf');
+  const [exportDateRange, setExportDateRange] = useState<PaymentsExportDateRange>('this_month');
+  const [exportStatus, setExportStatus] = useState<PaymentsExportStatus>('all');
+  const [dateRangeMenuOpen, setDateRangeMenuOpen] = useState(false);
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  const [includeCharts, setIncludeCharts] = useState(true);
+  const [includeRawData, setIncludeRawData] = useState(true);
+  const [generatingReport, setGeneratingReport] = useState(false);
 
   const load = useCallback(() => {
     listPayments(tab)
@@ -101,6 +154,7 @@ export default function AdminPaymentsScreen() {
 
   const openReview = (payment: AdminPayment) => {
     setReviewPayment(payment);
+    setRejectReason('');
     setProofUrl(null);
     if (payment.hasProof) {
       getPaymentProofUrl(payment.paymentId)
@@ -133,7 +187,7 @@ export default function AdminPaymentsScreen() {
         onPress: async () => {
           setActionLoading(true);
           try {
-            await rejectPayment(reviewPayment.paymentId);
+            await rejectPayment(reviewPayment.paymentId, rejectReason.trim() || undefined);
             setReviewPayment(null);
             load();
           } catch (e) {
@@ -155,11 +209,8 @@ export default function AdminPaymentsScreen() {
   };
 
   const pickQrImage = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Permission needed', 'Please allow photo library access to choose a QR image.');
-      return;
-    }
+    const granted = await ensureMediaLibraryPermission('Please allow photo library access to choose a QR image.');
+    if (!granted) return;
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: true,
@@ -193,6 +244,44 @@ export default function AdminPaymentsScreen() {
       Alert.alert('Could not save payment method', e instanceof Error ? e.message : 'Please try again.');
     } finally {
       setSavingMethod(false);
+    }
+  };
+
+  const openExportModal = () => {
+    setExportFormat('pdf');
+    setExportDateRange('this_month');
+    setExportStatus('all');
+    setIncludeCharts(true);
+    setIncludeRawData(true);
+    setDateRangeMenuOpen(false);
+    setStatusMenuOpen(false);
+    setExportModalVisible(true);
+  };
+
+  const handleGenerateReport = async () => {
+    setGeneratingReport(true);
+    try {
+      const url = await getPaymentsExportUrl({
+        format: exportFormat,
+        dateRange: exportDateRange,
+        status: exportStatus,
+        includeCharts,
+        includeRawData,
+      });
+      const file = await File.downloadFileAsync(url, new Directory(Paths.cache), { idempotent: true });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(file.uri, {
+          mimeType: EXPORT_MIME_TYPES[exportFormat],
+          dialogTitle: 'Payments Report',
+        });
+      } else {
+        Alert.alert('Report saved', `Saved to ${file.uri}`);
+      }
+      setExportModalVisible(false);
+    } catch (e) {
+      Alert.alert('Could not generate report', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setGeneratingReport(false);
     }
   };
 
@@ -256,6 +345,10 @@ export default function AdminPaymentsScreen() {
           </View>
 
           <View style={styles.actionBar}>
+            <Pressable style={styles.btnOutline} onPress={openExportModal}>
+              <Ionicons name="download-outline" size={16} color={Brand.navy} />
+              <Text style={styles.btnOutlineText}>Export Report</Text>
+            </Pressable>
             <Pressable style={styles.btnCoral} onPress={openAddModal}>
               <Ionicons name="add" size={16} color={Brand.white} />
               <Text style={styles.btnCoralText}>Add Payment Method</Text>
@@ -449,21 +542,152 @@ export default function AdminPaymentsScreen() {
                 )}
 
                 {needsReview(reviewPayment.status) && (
-                  <View style={styles.modalFooter}>
-                    <Pressable style={styles.btnReject} onPress={handleReject} disabled={actionLoading}>
-                      <Text style={styles.btnRejectText}>Reject</Text>
-                    </Pressable>
-                    <Pressable style={styles.btnSubmit} onPress={handleVerify} disabled={actionLoading}>
-                      {actionLoading ? (
-                        <ActivityIndicator color={Brand.white} size="small" />
-                      ) : (
-                        <Text style={styles.btnSubmitText}>Confirm Payment</Text>
-                      )}
-                    </Pressable>
-                  </View>
+                  <>
+                    <Text style={styles.fieldLabel}>Rejection Reason (shown to client if rejected)</Text>
+                    <TextInput
+                      style={styles.modalInput}
+                      placeholder="e.g. Receipt image is unreadable"
+                      placeholderTextColor={Brand.muted}
+                      value={rejectReason}
+                      onChangeText={setRejectReason}
+                    />
+                    <View style={styles.modalFooter}>
+                      <Pressable style={styles.btnReject} onPress={handleReject} disabled={actionLoading}>
+                        <Text style={styles.btnRejectText}>Reject</Text>
+                      </Pressable>
+                      <Pressable style={styles.btnSubmit} onPress={handleVerify} disabled={actionLoading}>
+                        {actionLoading ? (
+                          <ActivityIndicator color={Brand.white} size="small" />
+                        ) : (
+                          <Text style={styles.btnSubmitText}>Confirm Payment</Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  </>
                 )}
               </>
             )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* EXPORT PAYMENTS REPORT MODAL */}
+      <Modal visible={exportModalVisible} transparent animationType="fade" onRequestClose={() => setExportModalVisible(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setExportModalVisible(false)}>
+          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Export Payments Report</Text>
+              <Pressable onPress={() => setExportModalVisible(false)} hitSlop={6}>
+                <Ionicons name="close" size={18} color={Brand.muted} />
+              </Pressable>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.fieldLabel}>Export Format</Text>
+              <View style={styles.typeRow}>
+                {EXPORT_FORMAT_OPTIONS.map((opt) => (
+                  <Pressable
+                    key={opt.key}
+                    style={[styles.formatOpt, exportFormat === opt.key && styles.typeOptSel]}
+                    onPress={() => setExportFormat(opt.key)}>
+                    <Ionicons name={opt.icon} size={18} color={exportFormat === opt.key ? Brand.teal2 : Brand.muted} />
+                    <Text style={[styles.typeOptText, exportFormat === opt.key && styles.typeOptTextSel]}>{opt.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <Text style={styles.fieldLabel}>Date Range</Text>
+              <Pressable
+                style={styles.dropdownRow}
+                onPress={() => {
+                  setDateRangeMenuOpen((v) => !v);
+                  setStatusMenuOpen(false);
+                }}>
+                <Text style={styles.dropdownValue}>
+                  {EXPORT_DATE_RANGE_OPTIONS.find((o) => o.key === exportDateRange)?.label}
+                </Text>
+                <Ionicons name={dateRangeMenuOpen ? 'chevron-up' : 'chevron-down'} size={16} color={Brand.muted} />
+              </Pressable>
+              {dateRangeMenuOpen && (
+                <View style={styles.dropdownMenu}>
+                  {EXPORT_DATE_RANGE_OPTIONS.map((opt) => (
+                    <Pressable
+                      key={opt.key}
+                      style={styles.dropdownMenuItem}
+                      onPress={() => {
+                        setExportDateRange(opt.key);
+                        setDateRangeMenuOpen(false);
+                      }}>
+                      <Text
+                        style={[styles.dropdownMenuItemText, exportDateRange === opt.key && styles.dropdownMenuItemTextSel]}>
+                        {opt.label}
+                      </Text>
+                      {exportDateRange === opt.key && <Ionicons name="checkmark" size={15} color={Brand.teal} />}
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+
+              <Text style={styles.fieldLabel}>Payment Status</Text>
+              <Pressable
+                style={styles.dropdownRow}
+                onPress={() => {
+                  setStatusMenuOpen((v) => !v);
+                  setDateRangeMenuOpen(false);
+                }}>
+                <Text style={styles.dropdownValue}>{EXPORT_STATUS_OPTIONS.find((o) => o.key === exportStatus)?.label}</Text>
+                <Ionicons name={statusMenuOpen ? 'chevron-up' : 'chevron-down'} size={16} color={Brand.muted} />
+              </Pressable>
+              {statusMenuOpen && (
+                <View style={styles.dropdownMenu}>
+                  {EXPORT_STATUS_OPTIONS.map((opt) => (
+                    <Pressable
+                      key={opt.key}
+                      style={styles.dropdownMenuItem}
+                      onPress={() => {
+                        setExportStatus(opt.key);
+                        setStatusMenuOpen(false);
+                      }}>
+                      <Text style={[styles.dropdownMenuItemText, exportStatus === opt.key && styles.dropdownMenuItemTextSel]}>
+                        {opt.label}
+                      </Text>
+                      {exportStatus === opt.key && <Ionicons name="checkmark" size={15} color={Brand.teal} />}
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+
+              <Pressable style={styles.checkboxRow} onPress={() => setIncludeCharts((v) => !v)}>
+                <Ionicons
+                  name={includeCharts ? 'checkbox' : 'square-outline'}
+                  size={20}
+                  color={includeCharts ? Brand.teal : Brand.muted}
+                />
+                <Text style={styles.checkboxLabel}>Include Charts</Text>
+              </Pressable>
+              <Pressable style={styles.checkboxRow} onPress={() => setIncludeRawData((v) => !v)}>
+                <Ionicons
+                  name={includeRawData ? 'checkbox' : 'square-outline'}
+                  size={20}
+                  color={includeRawData ? Brand.teal : Brand.muted}
+                />
+                <Text style={styles.checkboxLabel}>Include Raw Data</Text>
+              </Pressable>
+
+              <Pressable
+                style={[styles.btnGenerate, generatingReport && { opacity: 0.7 }]}
+                onPress={handleGenerateReport}
+                disabled={generatingReport}>
+                {generatingReport ? (
+                  <ActivityIndicator color={Brand.white} size="small" />
+                ) : (
+                  <>
+                    <Ionicons name="document-outline" size={16} color={Brand.white} />
+                    <Text style={styles.btnGenerateText}>Generate Report</Text>
+                  </>
+                )}
+              </Pressable>
+            </ScrollView>
           </Pressable>
         </Pressable>
       </Modal>
@@ -615,6 +839,22 @@ const styles = StyleSheet.create({
     fontFamily: BrandFonts.bodySemiBold,
     fontSize: 11.5,
     color: Brand.white,
+  },
+  btnOutline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: Brand.white,
+    borderWidth: 1.5,
+    borderColor: Brand.border,
+  },
+  btnOutlineText: {
+    fontFamily: BrandFonts.bodySemiBold,
+    fontSize: 11.5,
+    color: Brand.navy,
   },
   panel: {
     backgroundColor: Brand.white,
@@ -1032,5 +1272,84 @@ const styles = StyleSheet.create({
     fontFamily: BrandFonts.body,
     fontSize: 11.5,
     color: Brand.muted,
+  },
+  formatOpt: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1.5,
+    borderColor: Brand.border,
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+  },
+  dropdownRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1.5,
+    borderColor: Brand.border,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  dropdownValue: {
+    fontFamily: BrandFonts.bodySemiBold,
+    fontSize: 13,
+    color: Brand.navy,
+  },
+  dropdownMenu: {
+    borderWidth: 1.5,
+    borderColor: Brand.border,
+    borderRadius: 8,
+    marginTop: 4,
+    overflow: 'hidden',
+  },
+  dropdownMenuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f2f5',
+  },
+  dropdownMenuItemText: {
+    fontFamily: BrandFonts.body,
+    fontSize: 12.5,
+    color: Brand.navy,
+  },
+  dropdownMenuItemTextSel: {
+    fontFamily: BrandFonts.bodyBold,
+    color: Brand.teal2,
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 14,
+  },
+  checkboxLabel: {
+    fontFamily: BrandFonts.bodyMedium,
+    fontSize: 13,
+    color: Brand.navy,
+  },
+  btnGenerate: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: Brand.teal,
+    borderRadius: 10,
+    paddingVertical: 13,
+    marginTop: 20,
+    marginBottom: 4,
+  },
+  btnGenerateText: {
+    fontFamily: BrandFonts.bodyBold,
+    fontSize: 13.5,
+    color: Brand.white,
   },
 });

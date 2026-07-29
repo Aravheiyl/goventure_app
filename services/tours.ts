@@ -2,6 +2,7 @@ import {
   apiCreateTour,
   apiCreateTourReview,
   apiGetTourDetail,
+  apiListAdminClients,
   apiListTours,
   apiUpdateTour,
   TourFormParams,
@@ -43,4 +44,11 @@ export async function updateTour(tourId: number, params: TourFormParams) {
   const token = await getStoredToken();
   const { tour } = await apiUpdateTour(token, tourId, params);
   return tour;
+}
+
+/** Admin-only: lists active clients for the "custom tour" client picker. */
+export async function listAdminClients(search?: string) {
+  const token = await getStoredToken();
+  const { clients } = await apiListAdminClients(token, search);
+  return clients;
 }

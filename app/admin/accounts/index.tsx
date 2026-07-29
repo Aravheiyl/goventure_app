@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AdminShell } from '@/components/admin/admin-shell';
-import { ACCOUNTS, Account, AccountType } from '@/components/admin/sample-data';
 import { Brand, BrandFonts } from '@/constants/brand';
+import { AccountStats, AccountSummary, AccountType } from '@/services/api';
+import { createAccount, listAccounts } from '@/services/accounts';
 
 const AVATAR_COLORS = ['#2EC4B6', '#C9A84C', '#5A189A', '#FF6B6B', '#0074D9', '#2D6A4F'];
 
@@ -27,6 +28,8 @@ const STAFF_TYPE_OPTIONS: ('staff' | 'admin')[] = ['staff', 'admin'];
 export default function AdminAccountsScreen() {
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | AccountType>('all');
+  const [stats, setStats] = useState<AccountStats | null>(null);
+  const [accounts, setAccounts] = useState<AccountSummary[] | null>(null);
   const [addModalVisible, setAddModalVisible] = useState(false);
   const [staffRole, setStaffRole] = useState<'staff' | 'admin'>('staff');
   const [firstName, setFirstName] = useState('');
@@ -34,31 +37,28 @@ export default function AdminAccountsScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [creating, setCreating] = useState(false);
 
-  const stats = useMemo(
-    () => ({
-      total: ACCOUNTS.length,
-      admin: ACCOUNTS.filter((a) => a.type === 'admin').length,
-      staff: ACCOUNTS.filter((a) => a.type === 'staff').length,
-      client: ACCOUNTS.filter((a) => a.type === 'client').length,
-    }),
-    [],
+  const load = useCallback(() => {
+    listAccounts({ role: roleFilter, search: query.trim() || undefined })
+      .then(({ stats: s, accounts: a }) => {
+        setStats(s);
+        setAccounts(a);
+      })
+      .catch(() => setAccounts([]));
+  }, [roleFilter, query]);
+
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
   );
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return ACCOUNTS.filter((acc) => {
-      if (roleFilter !== 'all' && acc.type !== roleFilter) return false;
-      if (
-        q &&
-        !acc.name.toLowerCase().includes(q) &&
-        !acc.email.toLowerCase().includes(q) &&
-        !acc.type.includes(q)
-      )
-        return false;
-      return true;
-    });
-  }, [query, roleFilter]);
+  // Debounced re-search as the admin types, instead of one request per keystroke.
+  useEffect(() => {
+    const timeout = setTimeout(load, 300);
+    return () => clearTimeout(timeout);
+  }, [load]);
 
   const openAddModal = () => {
     setStaffRole('staff');
@@ -70,33 +70,46 @@ export default function AdminAccountsScreen() {
     setAddModalVisible(true);
   };
 
-  const submitAddStaff = () => {
+  const submitAddStaff = async () => {
     if (!firstName.trim() || !lastName.trim() || !email.trim() || !password || !confirmPassword) {
       Alert.alert('Missing information', 'Please fill in all required fields.');
       return;
     }
-    if (password.length < 8) {
-      Alert.alert('Weak password', 'Password must be at least 8 characters.');
+    if (password.length < 8 || !/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+      Alert.alert('Weak password', 'Password must be at least 8 characters with letters and numbers.');
       return;
     }
     if (password !== confirmPassword) {
       Alert.alert('Passwords do not match', 'Please re-enter matching passwords.');
       return;
     }
-    setAddModalVisible(false);
-    Alert.alert(
-      'Account created',
-      `A ${staffRole} account for ${firstName} ${lastName} has been created. A username was generated automatically.`,
-    );
+    setCreating(true);
+    try {
+      const { username } = await createAccount({
+        fname: firstName.trim(),
+        surname: lastName.trim(),
+        email: email.trim(),
+        role: staffRole,
+        password,
+        confirmPassword,
+      });
+      setAddModalVisible(false);
+      Alert.alert('Account created', `A ${staffRole} account for ${firstName} ${lastName} was created (username: ${username}).`);
+      load();
+    } catch (e) {
+      Alert.alert('Could not create account', e instanceof Error ? e.message : 'Please try again.');
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
     <AdminShell activeNav="accounts" title="Accounts" subtitle="Manage all account details." variant="compact">
       <View style={styles.statGrid}>
-        <StatCard icon="people-outline" label="Total Users" value={String(stats.total)} />
-        <StatCard icon="shield-checkmark-outline" label="Admin" value={String(stats.admin)} />
-        <StatCard icon="briefcase-outline" label="Staff" value={String(stats.staff)} />
-        <StatCard icon="bag-handle-outline" label="Clients" value={String(stats.client)} />
+        <StatCard icon="people-outline" label="Total Users" value={stats ? String(stats.totalUsers) : '—'} />
+        <StatCard icon="shield-checkmark-outline" label="Admin" value={stats ? String(stats.adminCount) : '—'} />
+        <StatCard icon="briefcase-outline" label="Staff" value={stats ? String(stats.staffCount) : '—'} />
+        <StatCard icon="bag-handle-outline" label="Clients" value={stats ? String(stats.clientCount) : '—'} />
       </View>
 
       <View style={styles.listHeadRow}>
@@ -128,10 +141,12 @@ export default function AdminAccountsScreen() {
         ))}
       </View>
 
-      {filtered.length === 0 ? (
+      {accounts === null ? (
+        <ActivityIndicator color={Brand.teal} style={{ marginTop: 24 }} />
+      ) : accounts.length === 0 ? (
         <Text style={styles.emptyText}>No accounts found.</Text>
       ) : (
-        filtered.map((acc, idx) => <AccountRow key={acc.id} account={acc} avatarColor={AVATAR_COLORS[idx % AVATAR_COLORS.length]} />)
+        accounts.map((acc, idx) => <AccountRow key={`${acc.type}-${acc.id}`} account={acc} avatarColor={AVATAR_COLORS[idx % AVATAR_COLORS.length]} />)
       )}
 
       <Modal visible={addModalVisible} transparent animationType="fade" onRequestClose={() => setAddModalVisible(false)}>
@@ -204,11 +219,11 @@ export default function AdminAccountsScreen() {
               </Text>
 
               <View style={styles.modalFooter}>
-                <Pressable style={styles.btnCancel} onPress={() => setAddModalVisible(false)}>
+                <Pressable style={styles.btnCancel} onPress={() => setAddModalVisible(false)} disabled={creating}>
                   <Text style={styles.btnCancelText}>Cancel</Text>
                 </Pressable>
-                <Pressable style={styles.btnSubmit} onPress={submitAddStaff}>
-                  <Text style={styles.btnSubmitText}>Create Account</Text>
+                <Pressable style={styles.btnSubmit} onPress={submitAddStaff} disabled={creating}>
+                  {creating ? <ActivityIndicator color={Brand.white} size="small" /> : <Text style={styles.btnSubmitText}>Create Account</Text>}
                 </Pressable>
               </View>
             </ScrollView>
@@ -239,10 +254,10 @@ function StatCard({
   );
 }
 
-function AccountRow({ account, avatarColor }: { account: Account; avatarColor: string }) {
+function AccountRow({ account, avatarColor }: { account: AccountSummary; avatarColor: string }) {
   const roleStyle = ROLE_STYLES[account.type];
   return (
-    <Pressable style={styles.accItem} onPress={() => router.push(`/admin/accounts/${account.id}` as never)}>
+    <Pressable style={styles.accItem} onPress={() => router.push(`/admin/accounts/${account.id}?type=${account.type}` as never)}>
       <View style={[styles.accAvatar, { backgroundColor: avatarColor }]}>
         <Text style={styles.accAvatarText}>{account.initials}</Text>
       </View>

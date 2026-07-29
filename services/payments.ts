@@ -1,11 +1,17 @@
 import {
   apiCreatePaymentMethod,
   apiDeletePaymentMethod,
+  apiGetPaymentSchedule,
+  apiListPaymentMethodOptions,
   apiListPayments,
   apiRejectPayment,
+  apiReuploadPayment,
+  apiSubmitFinalPayment,
   apiVerifyPayment,
+  PaymentsExportParams,
   PaymentTab,
   paymentProofUrl,
+  paymentsExportUrl,
 } from '@/services/api';
 import { getStoredToken } from '@/services/auth';
 
@@ -40,13 +46,58 @@ export async function verifyPayment(paymentId: number) {
 }
 
 /** Admin-only. */
-export async function rejectPayment(paymentId: number) {
+export async function rejectPayment(paymentId: number, rejectionReason?: string) {
   const token = await getStoredToken();
-  await apiRejectPayment(token, paymentId);
+  await apiRejectPayment(token, paymentId, rejectionReason);
 }
 
 /** Admin-only. Resolves the current token into a viewable proof-of-payment image URL. */
 export async function getPaymentProofUrl(paymentId: number) {
   const token = await getStoredToken();
   return paymentProofUrl(token, paymentId);
+}
+
+/** Admin-only. Resolves the current token into a downloadable Payments Report file URL. */
+export async function getPaymentsExportUrl(params: PaymentsExportParams) {
+  const token = await getStoredToken();
+  return paymentsExportUrl(token, params);
+}
+
+/** Client-only. Installment schedule + payment ledger for one of the client's own bookings. */
+export async function getPaymentSchedule(bookingId: number) {
+  const token = await getStoredToken();
+  return apiGetPaymentSchedule(token, bookingId);
+}
+
+/** Any authenticated role. Client-safe payment method list (no admin stats/CRUD). */
+export async function listPaymentMethodOptions() {
+  const token = await getStoredToken();
+  const { methods } = await apiListPaymentMethodOptions(token);
+  return methods;
+}
+
+/**
+ * Mirrors payment-final-submit.php's own fallback: if no admin has configured
+ * a payment_methods row yet, the same 3 names are still accepted server-side,
+ * so offering them here keeps the booking/payment pickers usable rather than
+ * empty.
+ */
+const DEFAULT_PAY_MODES = ['GCash', 'Maya', 'Bank Transfer'] as const;
+
+/** Any authenticated role. Just the method names, for a plain picker (booking flow, pay-balance modal). */
+export async function listPayModeNames(): Promise<string[]> {
+  const methods = await listPaymentMethodOptions();
+  return methods.length > 0 ? methods.map((m) => m.methodName) : [...DEFAULT_PAY_MODES];
+}
+
+/** Client-only. Pays the one open ("Final Payment") installment on a partial-payment booking. */
+export async function submitFinalPayment(scheduleId: number, payMode: string, fileUri: string) {
+  const token = await getStoredToken();
+  return apiSubmitFinalPayment(token, scheduleId, payMode, fileUri);
+}
+
+/** Client-only. Re-submits proof of payment after the previous attempt was rejected. */
+export async function reuploadPayment(paymentId: number, fileUri: string) {
+  const token = await getStoredToken();
+  return apiReuploadPayment(token, paymentId, fileUri);
 }

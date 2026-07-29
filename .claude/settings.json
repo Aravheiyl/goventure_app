@@ -10,7 +10,9 @@
       "Read(//c/xampp/htdocs/goventure/public/pages/frontend/admin/**)",
       "Bash(npx eslint *)",
       "Bash(npx expo-doctor *)",
-      "Read(//c/xampp/htdocs/goventure/public/pages/backend/client/**)"
+      "Read(//c/xampp/htdocs/goventure/public/pages/backend/client/**)",
+      "Bash(tail -15 \"/c/xampp/htdocs/goventure-api/config/booking.php\")",
+      "Read(//c/xampp/htdocs/goventure-api/config/**)"
     ]
   },
   "enabledPlugins": {
